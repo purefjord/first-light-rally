@@ -1,46 +1,62 @@
 # Status
 
-**2026-11-24 — M0, M1, M2 done.** 478 KB / 1,400 KB. Suite green, run times bit-identical.
-Whole frame 4.0 ms GPU median at 1080p on the Arc B580 (shots.py --gpu).
+**State (2026-11-24): M0, M1, M2 done; M3 (terrain) is next.** 478 KB / 1,400 KB.
+Tests green (qa-sim, qa-dynamics, node --test 10/10, qa-production), run times bit-identical
+(1:52.993 / 1:53.736 / 1:53.636). Whole frame 4.0 ms GPU median at 1080p on the Arc B580.
+Plan: `docs/PLAN.md`. Before/after frames: `docs/shots/{v1.5,m1,m2}/`.
+
+## Session log
+- **2026-11-24** — Took ownership of v1.5 (Codex build) from Downloads; git baseline `e1ef7b2`.
+  M0 look-dev tooling, M1 HDR camera pipeline, M2 physical atmosphere + environment probe +
+  volumetric clouds. User approved the plan ("go") and the M2 look; user has not yet driven it.
+
+## NEXT STEPS
+1. Start the server (from the project folder): `node tools/build.mjs; node tools/serve.mjs`
+   → http://127.0.0.1:4173/first-light-rally/ (add `?qa` for the QA API).
+2. Baseline frames before touching anything:
+   `uv run --with playwright --with pillow python tools/lookdev.py <scratchpad>/look-before`
+   then read `<out>/sheet.jpg`.
+3. **M3 terrain** (see PLAN.md): replace the CPU vertex-coloured land in `src/environment.js`
+   (`makeLand`, `terrain`, `mountainHeight`, `groundColor`) with a GPU heightfield + erosion filter +
+   CDLOD, rock strata / snow materials. Constraint: the road corridor from `src/course.js` must stay
+   exactly where it is (physics reads only course.js). `mountainHeight` is also used by the
+   renderer's skyline/horizon test (`drawHorizonUniforms`) — keep an equivalent.
+4. Optional M2 polish: mist light shafts, crisper/warmer clouds, probe 256².
+5. Every milestone: tests (commands below), lookdev before/after → `docs/shots/<m>/`, update this
+   file, commit.
+
+Tests: `node tools/build.mjs; node tools/qa-sim.mjs; node tools/qa-dynamics.mjs;
+node --test tools/test-runs.mjs tools/test-qa-gpu.mjs; node tools/qa-production.mjs`
+Perf: `uv run --with playwright python tools/shots.py <out> --skip-intro --stop 500 --gpu`
 
 ## What exists
-- **M0 tooling:** `tools/lookdev.py` (16 deterministic photo-mode stations → PNG/JPG + sheet.jpg;
-  `--post '{json}'` overrides grading live), `tools/shots.py` (real-time QA-driven run; `--stop S`,
-  `--debug-views` = motion vectors + AO, `--gpu` = WebGL command time). QA API (`?qa`):
-  `__firstLight.photo({s, offset, view: chase|cockpit|hero|finish|trackside, at, side, height, fov})`,
-  `photoFrames()`, `post({...settings, debugView: 0|1|2})`.
-- **M1 pipeline** (`src/post.js`, wired in `renderer.js`): RGBA16F scene + RGBA16F motion (xy = uv
-  delta, z = hero-car flag) + 32F depth → depth prepass (invariant gl_Position) → GTAO (2 slices × 6
-  steps, full res, 4×4 bilateral, unit 4) → lit pass (AO on ambient, partial on specular) → TAA (Halton
-  jitter, dilated motion, Catmull-Rom history, YCoCg variance clip) → motion blur (1/90 s shutter,
-  12 taps, depth-aware, hero car ×0.18) → centre-weighted log-lum meter + adaptation → 6-level bloom
-  → AgX + slope/power/saturation look, sharpen, vignette, grain → canvas. Fallback without
-  EXT_color_buffer_float = old LDR path (`present()` in shaders); qa-production exercises that path.
-- Shots: `docs/shots/v1.5/`, `docs/shots/m1/`.
+- **Tooling:** `tools/lookdev.py` (16 deterministic photo-mode stations incl. sky-sun/sky-away →
+  PNG/JPG + sheet.jpg; `--only a,b`, `--post '{json}'`, `--clouds '{json}'`, `--debug 1,2,3`),
+  `tools/shots.py` (real-time QA-driven run; `--stop S`, `--debug-views`, `--gpu`, `--skip-intro`).
+  Both use installed Chrome (`channel=chrome`; Playwright's bundled browser version mismatches).
+  QA API (`?qa`): `__firstLight.photo({s, offset, view: chase|cockpit|hero|finish|trackside, at,
+  side, height, fov, eye, target})`, `photoFrames()`, `post({...settings, debugView})` (1 motion,
+  2 AO, 3/4 probe panorama), `clouds({coverage, density})`, `atmosphere(lut, x, y)` readback.
+- **M1 pipeline** (`src/post.js`): RGBA16F scene + RGBA16F motion (xy uv delta, z hero-car flag) +
+  32F depth → depth prepass (invariant gl_Position) → GTAO (unit 4) → lit pass → TAA → motion blur
+  (1/90 s, hero ×0.18) → auto-exposure → bloom → AgX + look + white balance → canvas.
+  Without EXT_color_buffer_float: old LDR path (`present()`, `#ifndef PHYSICAL_SKY`); qa-production
+  (fake GL, no extensions) exercises only that path.
+- **M2:** `src/atmosphere.js` (Hillaire LUTs; y=0 = 1.9 km ASL; SUN_ILLUMINANCE 6.2; irradiance with
+  snow bounce + valley-slope band), `src/probe.js` (128² cube around car, 1 face/frame, GGX prefilter,
+  unit 14), `src/clouds.js` (cumulus 1500–2600 m, half-res march, noise units 15 / 9).
+  Paint clearcoat 0.075, binder ×0.58. Grade: compensation −0.1, saturation 1.2, balance (0.9,1,1.16).
+- **Texture units:** 0 shadow, 1 wet mirror, 2 material detail, 3 car generator, 4 AO, 5–9 post
+  (5 also cloud result during sky draw; 9 also 3D detail noise), 10–13 atmosphere LUTs,
+  14 probe cube, 15 3D shape noise. A unit may hold different *targets* but one program must not
+  sample two types on one unit; unset samplers default to unit 0 (shadow map!) — always set them.
 
-## M2 done (same day) — 478 KB, 4.0 ms GPU median @1080p
-- `src/atmosphere.js`: Hillaire LUTs (transmittance 256×64 + multi-scatter 32×32 baked once — sun
-  is fixed; sky-view 192×108 + ambient irradiance 32×16 re-derived when eye altitude moves >6 m).
-  World y=0 = 1.9 km ASL, SUN_ILLUMINANCE 6.2 scene units. Irradiance includes snow ground bounce and
-  a "valley horizon" band of sunlit slopes (terrain interreflection). Per-pixel clear-air aerial
-  perspective (6 steps). Renderer keeps old hand-tuned functions behind `#ifndef PHYSICAL_SKY`.
-- `src/probe.js`: 128² HDR cube around the car, one face/frame (scenery via distant shader + sky),
-  GGX-prefiltered into 6 roughness mips every 6 frames; used by `environmentReflection()`.
-- `src/clouds.js`: volumetric cumulus 1500–2600 m local, half-res march (56 steps, 6 light steps,
-  Wrenninge octaves, dual HG), Perlin-Worley 64³ + Worley 32³ baked at load (units 15 / 9).
-  Composited in the sky pass; the probe uses the old 2D clouds.
-- Paint: clearcoat roughness 0.075, binder ×0.58, full Fresnel weight. Specular AA now uses the
-  geometric normal (the orange-peel micro-normal was blurring every reflection).
-- Grade: compensation −0.1, saturation 1.2, white balance (0.9, 1.0, 1.16).
-- Debug: `post({debugView})` 1 motion, 2 AO, 3/4 probe panorama; `clouds({coverage, density})`;
-  `atmosphere(lut, x, y)` readback. lookdev `--debug 3`, `--clouds '{}'`; stations sky-sun / sky-away.
+## Gotchas (ANGLE / D3D11, this machine)
+- `smoothstep` with reversed edges returns 0 — invert explicitly.
+- Implicit-LOD `texture()` inside data-dependent loops returns 0 — use `textureLod`.
+- Specular AA must use the geometric normal, not detail-perturbed normals.
+- Debug by visualising (debug views / temporary shader edits), not by guessing.
+- Headless rAF runs ~180 Hz; frame *interval* in reports is not GPU time — use `--gpu`.
 
-Lessons (GPU/ANGLE-D3D11): reversed-edge `smoothstep` returns 0; implicit-LOD `texture()` inside
-data-dependent loops returns 0 — use `textureLod`.
-
-## Next: M3 terrain
-Light and sky now read as real; the coarse vertex-coloured mountains are the weakest element in
-every frame. Open polish for M2: clouds a touch soft and could take warmer sunlit sides; mist has
-no light shafts yet; probe could go to 256².
-
-Known nits: favicon 404s in console; GTAO slightly noisy on the car body under motion.
+Known nits: favicon 404s in console; GTAO slightly noisy on the car under motion; the original
+README/RENDERING/VALIDATION docs overstate v1.5 visuals (rewrite at M9).
