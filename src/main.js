@@ -897,6 +897,7 @@ function initialize() {
       photo, photoFrames: () => photoFrames,
       post: settings => (renderer.post ? Object.assign(renderer.post.settings, settings ?? {}) : null),
       atmosphere: (name, x, y) => renderer.atmosphere?.probe(name, x, y) ?? null,
+      clouds: settings => (renderer.clouds ? Object.assign(renderer.clouds, settings ?? {}) && { coverage: renderer.clouds.coverage, density: renderer.clouds.density } : null),
       startCapture, stopCapture
     });
   }

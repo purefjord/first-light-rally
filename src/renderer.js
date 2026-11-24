@@ -5,6 +5,7 @@ import { carGeometryVertex } from './car-geometry.js';
 import { PostPipeline } from './post.js';
 import { Atmosphere, atmosphereGLSL, atmosphereUniforms } from './atmosphere.js';
 import { EnvironmentProbe, PROBE_UNIT } from './probe.js';
+import { Clouds } from './clouds.js';
 
 // The world uses metres, +Y up and +Z forward. Material IDs are shared by the
 // stage and car builders so geometry can stay independent of the renderer.
@@ -1100,6 +1101,8 @@ uniform vec2 field;
 uniform float fog;
 uniform mat4 unjittered;
 uniform mat4 previousSky;
+uniform sampler2D cloudMap;
+uniform vec3 cloudControl; // enabled, 1 / screen width, 1 / screen height
 layout(location=0) out vec4 pixel;
 layout(location=1) out vec4 motion;
 ${atmosphere}
@@ -1110,7 +1113,15 @@ void main() {
   motion = screenMotion(unjittered * vec4(ray, 0.0), previousSky * vec4(ray, 0.0));
   float sunAngle = max(0.0, dot(ray, sun));
   vec3 haze = airColor(ray, sun, fog);
-  vec3 color = sphericalClouds(skyRamp(ray, sun, fog), ray, sun, 1.0);
+  vec3 color;
+  float clearSky = 1.0;
+  if (cloudControl.x > 0.5) {
+    vec4 cloud = texture(cloudMap, gl_FragCoord.xy * cloudControl.yz);
+    color = skyRamp(ray, sun, fog) * cloud.a + cloud.rgb;
+    clearSky = cloud.a;
+  } else {
+    color = sphericalClouds(skyRamp(ray, sun, fog), ray, sun, 1.0);
+  }
 #ifdef PHYSICAL_SKY
   // Solar disc, drawn at 1.5x its true 0.27 degree radius, with limb
   // darkening. Its radiance is the transmitted illuminance over its solid
@@ -1122,7 +1133,7 @@ void main() {
     float limb = 1.0 - 0.62 * (1.0 - sqrt(max(0.0, 1.0 - x * x)));
     float edge = 1.0 - smoothstep(0.86, 1.08, angle / SUN_RADIUS);
     vec3 disc = min(directSunlight() * PI / (PI * SUN_RADIUS * SUN_RADIUS), vec3(3500.0));
-    color += disc * limb * edge * (1.0 - 0.97 * fog);
+    color += disc * limb * edge * (1.0 - 0.97 * fog) * clearSky;
   }
 #else
   float halo = pow(sunAngle, 580.0) * 0.52 + pow(sunAngle, 89.0) * 0.12;
@@ -1259,7 +1270,10 @@ export class Renderer {
     this.distantShader = program(gl, plain(meshVertex), plain(distantFragment),
       ['mvp', 'model', 'unjittered', 'previous', 'eye', 'sun', 'fog', 'eyeAir', ...atmosphereUniforms]);
     this.skyShader = program(gl, skyVertex, plain(skyFragment),
-      ['forward', 'right', 'up', 'sun', 'field', 'fog', 'unjittered', 'previousSky', ...atmosphereUniforms]);
+      ['forward', 'right', 'up', 'sun', 'field', 'fog', 'unjittered', 'previousSky', 'cloudMap', 'cloudControl',
+        ...atmosphereUniforms]);
+    const clouds = this.atmosphere ? new Clouds(gl, program) : null;
+    this.clouds = clouds?.available ? clouds : null;
     this.particleShader = program(gl, particleVertex, plain(particleFragment), ['mvp', 'pixelScale']);
     this.prepassShader = this.post ? program(gl, prepassVertex, sunlightFragment, ['mvp', 'model']) : null;
     this.motionModels = new Map();
@@ -1523,6 +1537,8 @@ export class Renderer {
     gl.uniform1f(sky.fog, fog);
     gl.uniformMatrix4fv(sky.unjittered, false, IDENTITY);
     gl.uniformMatrix4fv(sky.previousSky, false, IDENTITY);
+    gl.uniform1i(sky.cloudMap, 5);
+    gl.uniform3f(sky.cloudControl, 0, 0, 0);
     this.atmosphere.apply(sky, center[1]);
     gl.bindVertexArray(this.skyVAO);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -1563,6 +1579,7 @@ export class Renderer {
       ? this.drawSunlightMap(camera, drawables, sun, forward) : null;
     const wetPass = this.reflectionProbe?.draw(camera, drawables, vp, sun);
     if (this.probe) this.captureEnvironment(camera, drawables, sun, fog);
+    if (this.clouds) this.clouds.render({ eye, sun, forward, right, up, tanWide, tanHalf, width, height }, this.atmosphere);
     if (lightMatrix || wetPass) gl.viewport(0, 0, width, height);
     const meshUniforms = this.meshShader.uniforms;
     gl.useProgram(this.meshShader.program);
@@ -1737,6 +1754,13 @@ export class Renderer {
     const rotationOnly = m => { const r = m.slice(); r[12] = r[13] = r[14] = 0; return r; };
     gl.uniformMatrix4fv(sky.unjittered, false, rotationOnly(vp));
     gl.uniformMatrix4fv(sky.previousSky, false, rotationOnly(previousVP));
+    gl.uniform1i(sky.cloudMap, 5);
+    if (this.clouds) {
+      gl.activeTexture(gl.TEXTURE5);
+      gl.bindTexture(gl.TEXTURE_2D, this.clouds.target.texture);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.uniform3f(sky.cloudControl, 1, 1 / width, 1 / height);
+    } else gl.uniform3f(sky.cloudControl, 0, 0, 0);
     gl.bindVertexArray(this.skyVAO);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 

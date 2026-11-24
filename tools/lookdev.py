@@ -29,6 +29,9 @@ STATIONS = [
     ("fence",       dict(s=2508, view="trackside", at=2520, side=6.3, height=1.22, fov=.72)),
     ("hairpin",     dict(s=2700, view="chase")),
     ("finish",      dict(s=2985, view="trackside", at=3012, side=-6.3, height=1.35, fov=.75)),
+    # Sky studies from the ridge: toward the low sun, and away from it.
+    ("sky-sun",     dict(s=228, view="chase", eye=[74, 238, 205], target=[74 + 590, 238 + 330, 205 + 740], fov=1.1)),
+    ("sky-away",    dict(s=228, view="chase", eye=[74, 238, 205], target=[74 - 620, 238 + 300, 205 + 480], fov=1.1)),
 ]
 
 
@@ -42,6 +45,7 @@ def main():
     ap.add_argument("--height", type=int, default=1080)
     ap.add_argument("--channel", default="chrome")
     ap.add_argument("--post", default="", help='JSON post settings override, e.g. {"power":1.2}')
+    ap.add_argument("--clouds", default="", help='JSON cloud settings, e.g. {"coverage":0.8}')
     ap.add_argument("--debug", type=lambda s: [int(v) for v in s.split(",")], default=[],
                     help="also capture debug views: 1 motion, 2 AO, 3 probe panorama, 4 probe mip 3")
     args = ap.parse_args()
@@ -61,6 +65,8 @@ def main():
         print(json.dumps(page.evaluate("window.__firstLight.renderer()")), flush=True)
         if args.post:
             print("post:", json.dumps(page.evaluate("s => window.__firstLight.post(s)", json.loads(args.post))), flush=True)
+        if args.clouds:
+            print("clouds:", json.dumps(page.evaluate("s => window.__firstLight.clouds(s)", json.loads(args.clouds))), flush=True)
         shots = []
         for name, params in stations:
             page.evaluate("p => window.__firstLight.photo(p)", params)

@@ -1,6 +1,6 @@
 # Status
 
-**2026-11-24 — M0 + M1 done.** 430 KB / 1,400 KB. Suite green, run times bit-identical.
+**2026-11-24 — M0, M1, M2 done.** 430 KB / 1,400 KB. Suite green, run times bit-identical.
 Whole frame 3.7 ms GPU median at 1080p on the Arc B580 (shots.py --gpu).
 
 ## What exists
@@ -18,9 +18,29 @@ Whole frame 3.7 ms GPU median at 1080p on the Arc B580 (shots.py --gpu).
   EXT_color_buffer_float = old LDR path (`present()` in shaders); qa-production exercises that path.
 - Shots: `docs/shots/v1.5/`, `docs/shots/m1/`.
 
-## Next: M2 (sky, sun, atmosphere, IBL)
-The remaining flatness is lighting content: sky fill ≈ sun (ratio should be ~1:6), painted sky and
-aerial haze. M2 replaces `atmosphere` in renderer.js with Hillaire LUTs, proper sun/sky units,
-volumetric clouds, IBL for car paint/glass.
+## M2 done (same day) — 478 KB, 4.0 ms GPU median @1080p
+- `src/atmosphere.js`: Hillaire LUTs (transmittance 256×64 + multi-scatter 32×32 baked once — sun
+  is fixed; sky-view 192×108 + ambient irradiance 32×16 re-derived when eye altitude moves >6 m).
+  World y=0 = 1.9 km ASL, SUN_ILLUMINANCE 6.2 scene units. Irradiance includes snow ground bounce and
+  a "valley horizon" band of sunlit slopes (terrain interreflection). Per-pixel clear-air aerial
+  perspective (6 steps). Renderer keeps old hand-tuned functions behind `#ifndef PHYSICAL_SKY`.
+- `src/probe.js`: 128² HDR cube around the car, one face/frame (scenery via distant shader + sky),
+  GGX-prefiltered into 6 roughness mips every 6 frames; used by `environmentReflection()`.
+- `src/clouds.js`: volumetric cumulus 1500–2600 m local, half-res march (56 steps, 6 light steps,
+  Wrenninge octaves, dual HG), Perlin-Worley 64³ + Worley 32³ baked at load (units 15 / 9).
+  Composited in the sky pass; the probe uses the old 2D clouds.
+- Paint: clearcoat roughness 0.075, binder ×0.58, full Fresnel weight. Specular AA now uses the
+  geometric normal (the orange-peel micro-normal was blurring every reflection).
+- Grade: compensation −0.1, saturation 1.2, white balance (0.9, 1.0, 1.16).
+- Debug: `post({debugView})` 1 motion, 2 AO, 3/4 probe panorama; `clouds({coverage, density})`;
+  `atmosphere(lut, x, y)` readback. lookdev `--debug 3`, `--clouds '{}'`; stations sky-sun / sky-away.
+
+Lessons (GPU/ANGLE-D3D11): reversed-edge `smoothstep` returns 0; implicit-LOD `texture()` inside
+data-dependent loops returns 0 — use `textureLod`.
+
+## Next: M3 terrain
+Light and sky now read as real; the coarse vertex-coloured mountains are the weakest element in
+every frame. Open polish for M2: clouds a touch soft and could take warmer sunlit sides; mist has
+no light shafts yet; probe could go to 256².
 
 Known nits: favicon 404s in console; GTAO slightly noisy on the car body under motion.

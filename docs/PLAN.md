@@ -71,7 +71,7 @@ screenshots from fixed stations in `docs/shots/<milestone>/`, STATUS.md updated,
   restrained lens: vignette, grain. Depth prepass + **GTAO**.
 - *Exit:* same scene, but it already looks like a camera took it. Perf ≤ +3 ms.
 
-### M2 — Sky, sun & atmosphere
+### M2 — Sky, sun & atmosphere *(done 2026-11-24, except mist light shafts → later polish)*
 - **Hillaire atmosphere**: transmittance, multi-scattering, sky-view and aerial-perspective LUTs.
   Dawn reddening and alpenglow follow from the physics instead of being painted on.
 - **Volumetric clouds** (raymarched, temporally amortized), cloud shadows on the terrain.
