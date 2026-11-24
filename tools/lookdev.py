@@ -41,6 +41,7 @@ def main():
     ap.add_argument("--width", type=int, default=1920)
     ap.add_argument("--height", type=int, default=1080)
     ap.add_argument("--channel", default="chrome")
+    ap.add_argument("--post", default="", help='JSON post settings override, e.g. {"power":1.2}')
     args = ap.parse_args()
     out = args.out
     out.mkdir(parents=True, exist_ok=True)
@@ -56,6 +57,8 @@ def main():
         page.goto(args.url)
         page.wait_for_function("window.__firstLight?.snapshot().phase === 'gate'", timeout=30000)
         print(json.dumps(page.evaluate("window.__firstLight.renderer()")), flush=True)
+        if args.post:
+            print("post:", json.dumps(page.evaluate("s => window.__firstLight.post(s)", json.loads(args.post))), flush=True)
         shots = []
         for name, params in stations:
             page.evaluate("p => window.__firstLight.photo(p)", params)

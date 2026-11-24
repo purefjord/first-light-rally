@@ -2,6 +2,7 @@ import { ReflectionProbe } from './reflections.js';
 import { GALLERY, smooth } from './course.js';
 import { DETAIL_METRES, DETAIL_PAD, DETAIL_SIZE, DETAIL_WIDTH, createMaterialDetail } from './material-detail.js';
 import { carGeometryVertex } from './car-geometry.js';
+import { PostPipeline } from './post.js';
 
 // The world uses metres, +Y up and +Z forward. Material IDs are shared by the
 // stage and car builders so geometry can stay independent of the renderer.
@@ -135,17 +136,18 @@ export function multiplyMatrices(a, b) {
   return matrix;
 }
 
-function viewProjection(eye, right, up, forward, tanHalf, aspect, near, far) {
+function viewProjection(eye, right, up, forward, tanHalf, aspect, near, far, jitter = [0, 0]) {
   const view = new Float32Array([
     right[0], up[0], forward[0], 0,
     right[1], up[1], forward[1], 0,
     right[2], up[2], forward[2], 0,
     -dot(right, eye), -dot(up, eye), -dot(forward, eye), 1
   ]);
+  // The jitter shifts the whole projected image by a sub-pixel amount (TAA).
   const projection = new Float32Array([
     1 / (tanHalf * aspect), 0, 0, 0,
     0, 1 / tanHalf, 0, 0,
-    0, 0, (far + near) / (far - near), 1,
+    jitter[0], jitter[1], (far + near) / (far - near), 1,
     0, 0, -2 * far * near / (far - near), 0
   ]);
   return multiplyMatrices(projection, view);
@@ -372,6 +374,22 @@ vec3 toDisplay(vec3 color) {
 }
 `;
 
+// With HDR_OUTPUT the scene writes linear radiance and the post pipeline makes
+// the picture; otherwise (no float targets) the old display mapping applies.
+const output = `
+vec4 present(vec3 color, float alpha) {
+#ifdef HDR_OUTPUT
+  return vec4(max(color, vec3(0.0)), alpha);
+#else
+  return vec4(toDisplay(color), alpha);
+#endif
+}
+vec4 screenMotion(vec4 current, vec4 previous) {
+  if (previous.w <= 1e-4 || current.w <= 1e-4) return vec4(0.0);
+  return vec4((current.xy / current.w - previous.xy / previous.w) * 0.5, 0.0, 1.0);
+}
+`;
+
 const meshVertex = `#version 300 es
 precision highp float;
 layout(location=0) in vec3 position;
@@ -380,6 +398,8 @@ layout(location=2) in vec4 color;
 layout(location=3) in float material;
 uniform mat4 mvp;
 uniform mat4 model;
+uniform mat4 unjittered;
+uniform mat4 previous;
 #ifdef USE_SHADOWS
 uniform mat4 lightMvp;
 out vec3 sunlightUV;
@@ -388,7 +408,11 @@ out vec3 world;
 out vec3 norm;
 out vec3 local;
 out vec4 tint;
+out vec4 currentClip;
+out vec4 previousClip;
 flat out int mat;
+flat out float vehicle;
+invariant gl_Position;
 void main() {
   vec4 point = model * vec4(position, 1.0);
   world = point.xyz;
@@ -396,7 +420,12 @@ void main() {
   norm = mat3(model) * normal;
   tint = color;
   mat = int(material);
+  // Static scenery uses the identity transform; anything placed by a model
+  // matrix is the car. The post pipeline keeps the hero sharp in motion blur.
+  vehicle = dot(abs(model[3].xyz), vec3(1.0)) > 0.0 ? 1.0 : 0.0;
   gl_Position = mvp * point;
+  currentClip = unjittered * point;
+  previousClip = previous * vec4(position, 1.0);
 #ifdef USE_SHADOWS
   sunlightUV = (lightMvp * point).xyz * 0.5 + 0.50;
 #endif
@@ -481,11 +510,18 @@ in vec3 world;
 in vec3 norm;
 in vec3 local;
 in vec4 tint;
+in vec4 currentClip;
+in vec4 previousClip;
 flat in int mat;
+flat in float vehicle;
 uniform vec3 eye;
 uniform vec3 sun;
 uniform vec2 fog;
 uniform vec2 eyeAir;
+#ifdef USE_AO
+uniform sampler2D occlusionMap;
+uniform vec2 screenTexel;
+#endif
 uniform vec4 galleryOrigin;
 uniform vec4 galleryAxis;
 uniform vec4 galleryRoof;
@@ -507,9 +543,11 @@ in vec3 sunlightUV;
 uniform highp sampler2DShadow sunlightMap;
 uniform float castShadows;
 #endif
-out vec4 pixel;
+layout(location=0) out vec4 pixel;
+layout(location=1) out vec4 motion;
 ${atmosphere}
 ${materialFields}
+${output}
 
 vec2 galleryLighting() {
   vec3 delta = world - galleryOrigin.xyz;
@@ -737,10 +775,20 @@ vec3 terrainSurface(vec3 n, out float textureTone, out float exposedRock) {
 }
 
 void main() {
+  motion = screenMotion(currentClip, previousClip);
+  motion.z = vehicle;
   if (mat == 13) {
+#ifdef HDR_OUTPUT
+    pixel = vec4(tint.rgb * tint.rgb, tint.a * exposure);
+#else
     pixel = vec4(tint.rgb, tint.a * exposure);
+#endif
     return;
   }
+  float ao = 1.0;
+#ifdef USE_AO
+  ao = texture(occlusionMap, gl_FragCoord.xy * screenTexel).r;
+#endif
   vec3 toEye = eye - world;
   float distanceToEye = length(toEye);
   vec3 view = toEye / max(0.001, distanceToEye);
@@ -771,7 +819,7 @@ void main() {
   float aperture = galleryRoof.w * dot(n.xz, galleryAxis.zw);
   vec3 room = mix(vec3(0.135, 0.175, 0.211), vec3(0.34, 0.45, 0.55),
     clamp(0.27 + 0.44 * aperture + 0.29 * skylight, 0.0, 1.0));
-  ambient = mix(ambient, room, portal.y);
+  ambient = mix(ambient, room, portal.y) * ao;
   vec3 illumination = ambient + directSunlight() * direct * warmLight;
   if ((headLamp.w > .012 || rearLamp.w > .012) &&
       (mat == 1 || mat == 2 || mat == 3 || mat == 10 || mat == 11 || mat == 14)) {
@@ -918,10 +966,11 @@ void main() {
     base *= 0.91 + 0.19 * wear;
   }
 
+  specular *= mix(1.0, ao, 0.6);
   vec3 color = (base * illumination + specular) * exposure;
   if (mat == 7) color = mix(color, base * (1.69 * exposure), 0.9);
   color = aerialPerspective(color, world, view, distanceToEye, fog, eyeAir);
-  pixel = vec4(toDisplay(color), alpha);
+  pixel = present(color, alpha);
 }
 `;
 
@@ -930,13 +979,18 @@ precision highp float;
 in vec3 world;
 in vec3 norm;
 in vec4 tint;
+in vec4 currentClip;
+in vec4 previousClip;
 uniform vec3 eye;
 uniform vec3 sun;
 uniform vec2 fog;
 uniform vec2 eyeAir;
-out vec4 pixel;
+layout(location=0) out vec4 pixel;
+layout(location=1) out vec4 motion;
 ${atmosphere}
+${output}
 void main() {
+  motion = screenMotion(currentClip, previousClip);
   vec3 toEye = eye - world;
   float distanceToEye = length(toEye);
   vec3 view = toEye / max(0.001, distanceToEye);
@@ -945,7 +999,7 @@ void main() {
   vec3 beam = directSunlight() * direct * (1.0 - fog.x * 0.84);
   vec3 base = tint.rgb * tint.rgb;
   vec3 radiance = base * (openSkyLight(n, sun, fog.x) + beam);
-  pixel = vec4(toDisplay(aerialPerspective(radiance, world, view, distanceToEye, fog, eyeAir)), 1.0);
+  pixel = present(aerialPerspective(radiance, world, view, distanceToEye, fog, eyeAir), 1.0);
 }
 `;
 
@@ -966,11 +1020,16 @@ uniform vec3 up;
 uniform vec3 sun;
 uniform vec2 field;
 uniform float fog;
-out vec4 pixel;
+uniform mat4 unjittered;
+uniform mat4 previousSky;
+layout(location=0) out vec4 pixel;
+layout(location=1) out vec4 motion;
 ${atmosphere}
+${output}
 
 void main() {
   vec3 ray = normalize(forward + uv.x * field.x * right + uv.y * field.y * up);
+  motion = screenMotion(unjittered * vec4(ray, 0.0), previousSky * vec4(ray, 0.0));
   float sunAngle = max(0.0, dot(ray, sun));
   vec3 haze = airColor(ray, sun, fog);
   vec3 color = sphericalClouds(skyRamp(ray, sun, fog), ray, sun, 1.0);
@@ -978,8 +1037,12 @@ void main() {
   float disc = smoothstep(0.99982, 0.99996, sunAngle);
   color += vec3(1.78, 0.99, 0.52) * (halo + disc * 6.2) * (1.0 - 0.93 * fog);
   color = mix(color, haze, fog * (0.72 + 0.19 * (1.0 - max(0.0, ray.y))));
+#ifdef HDR_OUTPUT
+  pixel = present(color, 1.0);
+#else
   float dither = hash21(gl_FragCoord.xy) - 0.5;
   pixel = vec4(toDisplay(color) + dither / 255.0, 1.0);
+#endif
 }
 `;
 
@@ -1014,7 +1077,22 @@ void main() {
   vec2 p = gl_PointCoord * 2.0 - 1.0;
   vec2 q = vec2(dot(p, ellipse.xy), dot(p, vec2(-ellipse.y, ellipse.x)) * ellipse.z);
   float edge = max(0.0, 1.0 - dot(q, q));
+#ifdef HDR_OUTPUT
+  pixel = vec4(tint.rgb * tint.rgb, tint.a * edge * edge);
+#else
   pixel = vec4(tint.rgb, tint.a * edge * edge);
+#endif
+}
+`;
+
+const prepassVertex = `#version 300 es
+layout(location=0) in vec3 position;
+uniform mat4 mvp;
+uniform mat4 model;
+invariant gl_Position;
+void main() {
+  vec4 point = model * vec4(position, 1.0);
+  gl_Position = mvp * point;
 }
 `;
 
@@ -1050,9 +1128,10 @@ function matrixPoint(m, p) {
 export class Renderer {
   constructor(canvas, options = {}) {
     this.canvas = canvas;
+    // No multisampling: the HDR pipeline anti-aliases temporally.
     const gl = canvas.getContext('webgl2', {
       alpha: false,
-      antialias: options.antialias ?? true,
+      antialias: options.antialias ?? false,
       depth: true,
       stencil: false,
       powerPreference: 'high-performance'
@@ -1065,18 +1144,27 @@ export class Renderer {
       ? createSunlightMap(gl) : null;
     this.reflectionProbe = options.reflections === false ? null : new ReflectionProbe(gl, program);
     this.materialDetail = options.detail === false ? null : createMaterialDetail(gl);
+    const post = options.post === false ? null : new PostPipeline(gl, program);
+    this.post = post?.available ? post : null;
+    const hdr = this.post ? '\n#define HDR_OUTPUT\n#define USE_AO' : '';
     const shadows = this.shadowMap ? '\n#define USE_SHADOWS' : '';
     const wetReflection = this.reflectionProbe?.available ? '\n#define USE_WET_REFLECTION' : '';
     const microstructure = this.materialDetail ? '\n#define USE_MATERIAL_DETAIL' : '';
-    const variant = source => source.replace('#version 300 es', '#version 300 es' + shadows + wetReflection + microstructure);
+    const variant = source => source.replace('#version 300 es', '#version 300 es' + hdr + shadows + wetReflection + microstructure);
+    const plain = source => source.replace('#version 300 es', '#version 300 es' + hdr);
     this.meshShader = program(gl, variant(meshVertex), variant(meshFragment),
-      ['mvp', 'model', 'eye', 'sun', 'fog', 'eyeAir', 'galleryOrigin', 'galleryAxis', 'galleryRoof',
+      ['mvp', 'model', 'unjittered', 'previous', 'eye', 'sun', 'fog', 'eyeAir', 'galleryOrigin', 'galleryAxis', 'galleryRoof',
         'galleryPillar', 'mountainShade', 'headLamp', 'rearLamp', 'lampAxis', 'lampRight',
         'exposure', 'skyline[0]', 'hasSkyline', 'lightMvp', 'sunlightMap', 'castShadows', 'wetMirror', 'wetProbe',
-        'materialDetail', 'detailControl']);
-    this.distantShader = program(gl, meshVertex, distantFragment, ['mvp', 'model', 'eye', 'sun', 'fog', 'eyeAir']);
-    this.skyShader = program(gl, skyVertex, skyFragment, ['forward', 'right', 'up', 'sun', 'field', 'fog']);
-    this.particleShader = program(gl, particleVertex, particleFragment, ['mvp', 'pixelScale']);
+        'materialDetail', 'detailControl', 'occlusionMap', 'screenTexel']);
+    this.distantShader = program(gl, plain(meshVertex), plain(distantFragment),
+      ['mvp', 'model', 'unjittered', 'previous', 'eye', 'sun', 'fog', 'eyeAir']);
+    this.skyShader = program(gl, skyVertex, plain(skyFragment),
+      ['forward', 'right', 'up', 'sun', 'field', 'fog', 'unjittered', 'previousSky']);
+    this.particleShader = program(gl, particleVertex, plain(particleFragment), ['mvp', 'pixelScale']);
+    this.prepassShader = this.post ? program(gl, prepassVertex, sunlightFragment, ['mvp', 'model']) : null;
+    this.motionModels = new Map();
+    this.previousCamera = null;
     this.skyVAO = gl.createVertexArray();
     this.particleVAO = gl.createVertexArray();
     this.particleBuffer = gl.createBuffer();
@@ -1304,7 +1392,16 @@ export class Renderer {
     const far = camera.far ?? 6400;
     const tanHalf = Math.tan((camera.fov ?? 1.03) / 2);
     const tanWide = tanHalf * width / height;
+    const post = this.post;
+    if (post) post.resize(width, height);
     const vp = viewProjection(eye, right, up, forward, tanHalf, width / height, near, far);
+    const vpJittered = post ? viewProjection(eye, right, up, forward, tanHalf, width / height, near, far, post.jitter()) : vp;
+    const before = this.previousCamera;
+    if (post && (!before || before.width !== width || before.height !== height ||
+        Math.hypot(...subtract(eye, before.eye)) > 4 || dot(forward, before.forward) < 0.94)) {
+      post.invalidateHistory();
+    }
+    const previousVP = before && before.width === width && before.height === height ? before.vp : vp;
     const sun = unit(camera.sun ?? this.sun ?? SUN);
     const fog = clamp(camera.fog ?? 0, 0, 1);
 
@@ -1315,10 +1412,14 @@ export class Renderer {
       ? this.drawSunlightMap(camera, drawables, sun, forward) : null;
     const wetPass = this.reflectionProbe?.draw(camera, drawables, vp, sun);
     if (lightMatrix || wetPass) gl.viewport(0, 0, width, height);
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     const meshUniforms = this.meshShader.uniforms;
     gl.useProgram(this.meshShader.program);
-    gl.uniformMatrix4fv(meshUniforms.mvp, false, vp);
+    gl.uniformMatrix4fv(meshUniforms.mvp, false, vpJittered);
+    gl.uniformMatrix4fv(meshUniforms.unjittered, false, vp);
+    if (post) {
+      gl.uniform1i(meshUniforms.occlusionMap, 4);
+      gl.uniform2f(meshUniforms.screenTexel, 1 / width, 1 / height);
+    }
     gl.uniform3fv(meshUniforms.eye, eye);
     gl.uniform3fv(meshUniforms.sun, sun);
     const fogHeight = camera.fogCeiling ?? FOG_CEILING;
@@ -1354,11 +1455,15 @@ export class Renderer {
       forward.map((axis, i) => axis * tanHalf + up[i]),
       forward.map((axis, i) => axis * tanHalf - up[i]),
     ];
-    let lastModel, lastLight;
-    const draw = (mesh, model, light) => {
+    let lastModel, lastLight, lastPrevious;
+    const draw = (mesh, model, light, previous) => {
       if (model !== lastModel) {
         gl.uniformMatrix4fv(meshUniforms.model, false, model);
         lastModel = model;
+      }
+      if (previous !== lastPrevious) {
+        gl.uniformMatrix4fv(meshUniforms.previous, false, previous);
+        lastPrevious = previous;
       }
       if (light !== lastLight) {
         gl.uniform1f(meshUniforms.exposure, light);
@@ -1368,11 +1473,22 @@ export class Renderer {
       gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
     };
 
+    // Motion vectors need each moving part's transform from the last frame.
+    // Parts are matched by mesh and the order in which that mesh appears.
+    const motionModels = new Map();
     for (const entry of drawables) {
       const mesh = entry.mesh ?? entry;
       if (!mesh.count) continue;
       const model = entry.model ?? IDENTITY;
       const isStatic = model === IDENTITY;
+      let previous = previousVP;
+      if (!isStatic && post) {
+        const seen = motionModels.get(mesh) ?? [];
+        const earlier = this.motionModels.get(mesh)?.[seen.length] ?? model;
+        seen.push(model.slice());
+        motionModels.set(mesh, seen);
+        previous = multiplyMatrices(previousVP, earlier);
+      }
       const center = isStatic ? mesh.center : matrixPoint(model, mesh.center);
       const relative = subtract(center, eye);
       const depth = dot(relative, forward);
@@ -1392,25 +1508,56 @@ export class Renderer {
         if (Math.abs(dot(relative, up)) > depth * tanHalf + extent * verticalMargin) continue;
       }
       const light = entry.light ?? (isStatic ? 1 : camera.galleryLight ?? 1);
-      if (entry.transparent) this.transparent.push({ mesh, model, light, depth });
+      if (entry.transparent) this.transparent.push({ mesh, model, light, depth, previous });
       else if (entry.farTerrain && isStatic) this.distant.push({ mesh, depth: depth - extent });
-      else this.opaque.push({ mesh, model, light, depth: depth - extent });
+      else this.opaque.push({ mesh, model, light, depth: depth - extent, previous });
     }
+    this.motionModels = motionModels;
     // Draw nearby opaque surfaces first so the depth test skips shading the
     // landscape under the vehicle, guardrails and cockpit.
     this.opaque.sort((a, b) => a.depth - b.depth);
-    for (const entry of this.opaque) draw(entry.mesh, entry.model, entry.light);
+    this.distant.sort((a, b) => a.depth - b.depth);
+
+    if (post) {
+      // Depth-only prepass: fills the depth buffer for ambient occlusion and
+      // lets the expensive material shader run once per visible pixel.
+      post.beginScene();
+      gl.useProgram(this.prepassShader.program);
+      const prepass = this.prepassShader.uniforms;
+      gl.uniformMatrix4fv(prepass.mvp, false, vpJittered);
+      let prepassModel;
+      for (const entry of [...this.opaque, ...this.distant]) {
+        const model = entry.model ?? IDENTITY;
+        if (model !== prepassModel) {
+          gl.uniformMatrix4fv(prepass.model, false, model);
+          prepassModel = model;
+        }
+        gl.bindVertexArray(entry.mesh.vao);
+        gl.drawArrays(gl.TRIANGLES, 0, entry.mesh.count);
+      }
+      post.occlusion([tanWide, tanHalf, near, far]);
+      post.sceneOutputs(true);
+      gl.depthFunc(gl.LEQUAL);
+      gl.depthMask(false);
+      gl.useProgram(this.meshShader.program);
+    } else {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, width, height);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    }
+    for (const entry of this.opaque) draw(entry.mesh, entry.model, entry.light, entry.previous);
 
     if (this.distant.length) {
       gl.useProgram(this.distantShader.program);
       const uniforms = this.distantShader.uniforms;
-      gl.uniformMatrix4fv(uniforms.mvp, false, vp);
+      gl.uniformMatrix4fv(uniforms.mvp, false, vpJittered);
+      gl.uniformMatrix4fv(uniforms.unjittered, false, vp);
+      gl.uniformMatrix4fv(uniforms.previous, false, previousVP);
       gl.uniformMatrix4fv(uniforms.model, false, IDENTITY);
       gl.uniform3fv(uniforms.eye, eye);
       gl.uniform3fv(uniforms.sun, sun);
       gl.uniform2f(uniforms.fog, fog, fogHeight);
       gl.uniform2f(uniforms.eyeAir, heightInMist, Math.exp(-heightInMist));
-      this.distant.sort((a, b) => a.depth - b.depth);
       for (const { mesh } of this.distant) {
         gl.bindVertexArray(mesh.vao);
         gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
@@ -1427,18 +1574,27 @@ export class Renderer {
     gl.uniform3fv(sky.sun, sun);
     gl.uniform2f(sky.field, tanWide, tanHalf);
     gl.uniform1f(sky.fog, fog);
+    // Directions at infinity: the sky moves with camera rotation only.
+    const rotationOnly = m => { const r = m.slice(); r[12] = r[13] = r[14] = 0; return r; };
+    gl.uniformMatrix4fv(sky.unjittered, false, rotationOnly(vp));
+    gl.uniformMatrix4fv(sky.previousSky, false, rotationOnly(previousVP));
     gl.bindVertexArray(this.skyVAO);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
+    // Blended surfaces keep the motion of whatever opaque surface lies behind.
+    if (post) post.sceneOutputs(false);
     if (this.transparent.length) {
       gl.enable(gl.BLEND);
       gl.useProgram(this.meshShader.program);
+      lastModel = lastLight = lastPrevious = undefined;
       this.transparent.sort((a, b) => b.depth - a.depth);
-      for (const entry of this.transparent) draw(entry.mesh, entry.model, entry.light);
+      for (const entry of this.transparent) draw(entry.mesh, entry.model, entry.light, entry.previous);
     }
-    if (particles.length) this.drawParticles(particles, vp, height / (2 * tanHalf));
+    if (particles.length) this.drawParticles(particles, vpJittered, height / (2 * tanHalf));
     gl.depthMask(true);
     gl.disable(gl.BLEND);
+    if (post) post.finish([tanWide, tanHalf, near, far]);
+    this.previousCamera = { eye: eye.slice(), forward, vp, width, height };
   }
 
   drawParticles(particles, vp, scale) {

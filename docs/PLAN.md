@@ -52,16 +52,15 @@ and still hold 60 fps on a mid-range GPU.
 Each milestone ends with: tests green, run times unchanged, size reported, before/after
 screenshots from fixed stations in `docs/shots/<milestone>/`, STATUS.md updated, commit.
 
-### M0 — Ownership & harness *(started)*
+### M0 — Ownership & harness *(done 2026-11-24)*
 - [x] Import into workspace, git, baseline commit; existing suite green.
 - [x] `tools/shots.py` — real-GPU screenshots along the stage (Playwright + installed Chrome).
-- [ ] Deterministic **look-dev stations**: scrub a fixed replay tape to ~12 named frames
-      (gate, ridge, crest, gallery in/out, meltwater, forest, hairpin, fence, cockpit, inspection
-      ×2), so before/after comparisons are the exact same frame.
-- [ ] Per-pass GPU timing table (timer queries already exist in `qa-gpu.js`) + size breakdown per module.
-- [ ] `CLAUDE.md`, `docs/STATUS.md`; correct the docs where they overstate the current look.
+- [x] Deterministic **look-dev stations** — done as a QA photo mode instead of replay scrubbing
+      (`tools/lookdev.py`, 14 stations).
+- [x] Frame GPU timing (`shots.py --gpu`). Per-pass breakdown deferred until a pass is suspect.
+- [x] `CLAUDE.md`, `docs/STATUS.md`. (Old docs still overstate; rewrite at M9.)
 
-### M1 — HDR image pipeline (foundation)
+### M1 — HDR image pipeline (foundation) *(done 2026-11-24; dynamic-res upsampling deferred to M9)*
 - RGBA16F scene target, physical light units (sun/sky in lux-like units), EV100 camera.
 - **Auto-exposure** (log-average luminance from mip chain, eye adaptation for the gallery).
 - **Filmic tonemap** (AgX-style) + code-generated 3D grading LUT.
