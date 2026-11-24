@@ -327,6 +327,7 @@ uniform vec4 grade;     // slope, power, saturation, frame
 uniform sampler2D motionMap;
 uniform sampler2D aoMap;
 uniform float debugView; // 0 picture, 1 motion vectors (px), 2 ambient occlusion
+uniform vec3 balance;    // white balance gains (camera "daylight" setting at dawn)
 vec3 agxContrast(vec3 x) {
   vec3 x2 = x * x;
   vec3 x4 = x2 * x2;
@@ -363,7 +364,7 @@ void main() {
   vec3 detail = c - n * 0.25;
   c = max(c + detail * look.y / (1.0 + luma(abs(detail)) * 4.0), vec3(0.0));
   c = mix(c, texture(bloomMap, uv).rgb, look.x);
-  c *= texture(exposureMap, vec2(0.5)).r;
+  c *= texture(exposureMap, vec2(0.5)).r * balance;
   vec2 q = uv - 0.5;
   c *= 1.0 - look.z * smoothstep(0.18, 0.85, dot(q, q) * 2.2);
   vec3 display = agx(c);
@@ -401,7 +402,7 @@ export class PostPipeline {
         bloomDown: make(bloomDown, ['source', 'texel', 'first']),
         bloomUp: make(bloomUp, ['source', 'texel', 'spread']),
         final: make(finalPass, ['colorMap', 'bloomMap', 'exposureMap', 'texel', 'look', 'grade',
-          'motionMap', 'aoMap', 'debugView']),
+          'motionMap', 'aoMap', 'debugView', 'balance']),
       };
     } catch (error) {
       console.warn('HDR pipeline unavailable:', error.message);
@@ -417,7 +418,8 @@ export class PostPipeline {
     this.exposureValid = false;
     this.lastTime = 0;
     this.settings = { bloom: 0.055, sharpen: 0.22, vignette: 0.22, grain: 0.018,
-      slope: 1.05, power: 1.4, saturation: 1.35, compensation: -0.5, shutter: 1 / 90 };
+      slope: 1.05, power: 1.4, saturation: 1.2, compensation: -0.1, shutter: 1 / 90,
+      balance: [0.9, 1.0, 1.16] };
     this.meterTarget = this.target(LUM_W, LUM_H, gl.RG16F, gl.RG, gl.HALF_FLOAT, gl.LINEAR, true);
     this.exposureTargets = [0, 1].map(() => this.target(1, 1, gl.R16F, gl.RED, gl.HALF_FLOAT, gl.NEAREST));
     this.available = true;
@@ -646,6 +648,7 @@ export class PostPipeline {
       gl.uniform1i(u.motionMap, this.bind('motion', UNIT + 3, this.scene.motion));
       gl.uniform1i(u.aoMap, this.bind('ao', UNIT + 4, this.ao.texture));
       gl.uniform1f(u.debugView, settings.debugView ?? 0);
+      gl.uniform3fv(u.balance, settings.balance);
     });
     gl.activeTexture(gl.TEXTURE0);
     gl.enable(gl.DEPTH_TEST);

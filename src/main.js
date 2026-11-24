@@ -896,6 +896,7 @@ function initialize() {
       clearFrameTimes: () => { frameIndex = 0; intervals.length = 0; },
       photo, photoFrames: () => photoFrames,
       post: settings => (renderer.post ? Object.assign(renderer.post.settings, settings ?? {}) : null),
+      atmosphere: (name, x, y) => renderer.atmosphere?.probe(name, x, y) ?? null,
       startCapture, stopCapture
     });
   }

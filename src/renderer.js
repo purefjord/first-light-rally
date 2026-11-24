@@ -3,6 +3,7 @@ import { GALLERY, smooth } from './course.js';
 import { DETAIL_METRES, DETAIL_PAD, DETAIL_SIZE, DETAIL_WIDTH, createMaterialDetail } from './material-detail.js';
 import { carGeometryVertex } from './car-geometry.js';
 import { PostPipeline } from './post.js';
+import { Atmosphere, atmosphereGLSL, atmosphereUniforms } from './atmosphere.js';
 
 // The world uses metres, +Y up and +Z forward. Material IDs are shared by the
 // stage and car builders so geometry can stay independent of the renderer.
@@ -259,6 +260,54 @@ function createSunlightMap(gl) {
 }
 
 const atmosphere = `
+#ifdef PHYSICAL_SKY
+${atmosphereGLSL}
+// Scene units: "illumination" terms are irradiance / pi, so a white
+// Lambertian surface's radiance is base * illumination.
+vec3 directSunlight() {
+  return atmosphereControl.y * transmittanceTo(atmosphereControl.x, sun.y) / PI;
+}
+// In-scattered radiance of the valley mist: droplets lit by the sun (strong
+// forward lobe) and by the open sky and snow from every side.
+vec3 mistLight(vec3 ray, vec3 sunDirection) {
+  // Inside the layer the direct beam is mostly extinguished, so the mist is
+  // lit diffusely; a soft forward glow remains toward the sun.
+  float c = dot(ray, sunDirection);
+  vec3 sunPart = directSunlight() * PI * (0.35 * miePhase(c, 0.5) + 0.65 / (4.0 * PI));
+  vec3 skyPart = (skyIrradiance(vec3(0.0, 1.0, 0.0)) + skyIrradiance(vec3(0.0, -1.0, 0.0))
+    + 2.0 * skyIrradiance(normalize(vec3(-sunDirection.x, 0.0, -sunDirection.z))))
+    * atmosphereControl.y / (4.0 * PI);
+  return (sunPart * 0.30 + skyPart * 1.5) * 0.92;
+}
+vec3 airColor(vec3 ray, vec3 sun, float fog) {
+  return mistLight(ray, sun);
+}
+vec3 openSkyLight(vec3 n, vec3 sun, float mist) {
+  vec3 open = skyIrradiance(n) * atmosphereControl.y / PI;
+  vec3 diffuse = (skyIrradiance(vec3(0.0, 1.0, 0.0)) + skyIrradiance(vec3(0.0, -1.0, 0.0)))
+    * atmosphereControl.y / (2.0 * PI);
+  return mix(open, diffuse, mist * 0.72);
+}
+vec3 aerialPerspective(vec3 radiance, vec3 world, vec3 view, float distanceToEye, vec2 fog, vec2 eyeAir) {
+  vec3 eyePoint = world + view * distanceToEye;
+  vec3 clear;
+  vec3 inscatter = clearAir(eyePoint, -view, distanceToEye, sun, clear);
+  radiance = radiance * clear + inscatter;
+  if (fog.x > 0.015) {
+    // The mist density falls exponentially above the valley ceiling. Integrate
+    // the density along the eye ray instead of placing fog on the endpoint.
+    float endpointHeight = clamp((world.y - fog.y) * 0.034, 0.0, 11.0);
+    float heightDelta = endpointHeight - eyeAir.x;
+    float endpointDensity = exp2(-1.442695 * endpointHeight);
+    float averageDensity = abs(heightDelta) > .022 ? (eyeAir.y - endpointDensity) / heightDelta
+      : (eyeAir.y + endpointDensity) * .5;
+    float opticalDepth = distanceToEye * fog.x * (0.0086 * max(0.0, averageDensity) + 0.00035);
+    radiance = mix(mistLight(-view, sun), radiance, exp2(-1.442695 * opticalDepth));
+  }
+  return radiance;
+}
+#else
+const float PI = 3.14159265;
 vec3 airColor(vec3 ray, vec3 sun, float fog) {
   float scatteringAngle = clamp(dot(ray, sun), -1.0, 1.0);
   float rayleigh = 0.64 + 0.36 * scatteringAngle * scatteringAngle;
@@ -296,6 +345,7 @@ vec3 aerialPerspective(vec3 radiance, vec3 world, vec3 view, float distanceToEye
   float transmission = exp2(-1.442695 * opticalDepth);
   return mix(airColor(-view, sun, fog.x), radiance, transmission);
 }
+#endif
 float hash21(vec2 p) {
   p = fract(p * vec2(0.1031, 0.11369));
   p += dot(p, p.yx + 33.33);
@@ -329,11 +379,15 @@ float fifth(float x) {
   return x2 * x2 * x;
 }
 vec3 skyRamp(vec3 ray, vec3 sun, float fog) {
+#ifdef PHYSICAL_SKY
+  return skyView(ray, sun) * atmosphereControl.y;
+#else
   float elevation = pow(clamp(ray.y, 0.0, 1.0), 0.48);
   vec3 color = mix(airColor(ray, sun, fog), vec3(0.115, 0.29, 0.48), elevation);
   float scatter = max(dot(ray, sun), 0.0);
   color += vec3(0.59, 0.27, 0.085) * pow(scatter, 36.0) * (1.0 - fog * 0.68);
   return color;
+#endif
 }
 vec2 skyCoordinates(vec3 ray) {
   return ray.xz / max(0.15, ray.y + 0.32);
@@ -356,8 +410,16 @@ vec3 sphericalClouds(vec3 color, vec3 ray, vec3 sun, float detail) {
   float coverage = smoothstep(0.46, 0.64, bulk) * smoothstep(-0.05, 0.14, ray.y);
   float depth = smoothstep(0.50, 0.70, bulk);
   float light = pow(max(0.0, dot(ray, sun)), 6.0);
+#ifdef PHYSICAL_SKY
+  // Thin sunlit edges forward-scatter strongly; thick bases see mostly sky.
+  vec3 skyLit = skyIrradiance(vec3(0.0, 1.0, 0.0)) * atmosphereControl.y / PI;
+  vec3 sunLit = directSunlight();
+  vec3 silver = sunLit * (0.55 + 1.6 * light) + skyLit * 0.9;
+  vec3 low = sunLit * (0.12 + 0.35 * light) + skyLit * 0.75;
+#else
   vec3 silver = mix(vec3(0.77, 0.88, 0.92), vec3(1.52, 1.03, 0.62), light);
   vec3 low = mix(vec3(0.24, 0.36, 0.47), vec3(0.39, 0.39, 0.43), light);
+#endif
   vec3 cloud = mix(silver, low, depth);
   float cirrus = smoothstep(0.57, 0.76, noise21(q * vec2(3.0, 11.0) - vec2(2.1, 6.5)))
     * smoothstep(0.10, 0.6, ray.y);
@@ -1033,9 +1095,24 @@ void main() {
   float sunAngle = max(0.0, dot(ray, sun));
   vec3 haze = airColor(ray, sun, fog);
   vec3 color = sphericalClouds(skyRamp(ray, sun, fog), ray, sun, 1.0);
+#ifdef PHYSICAL_SKY
+  // Solar disc, drawn at 1.5x its true 0.27 degree radius, with limb
+  // darkening. Its radiance is the transmitted illuminance over its solid
+  // angle, capped so the half-float targets and bloom stay well behaved.
+  const float SUN_RADIUS = 0.0070;
+  float angle = acos(min(1.0, dot(ray, sun)));
+  if (angle < SUN_RADIUS * 1.2) {
+    float x = clamp(angle / SUN_RADIUS, 0.0, 1.0);
+    float limb = 1.0 - 0.62 * (1.0 - sqrt(max(0.0, 1.0 - x * x)));
+    float edge = 1.0 - smoothstep(0.86, 1.08, angle / SUN_RADIUS);
+    vec3 disc = min(directSunlight() * PI / (PI * SUN_RADIUS * SUN_RADIUS), vec3(3500.0));
+    color += disc * limb * edge * (1.0 - 0.97 * fog);
+  }
+#else
   float halo = pow(sunAngle, 580.0) * 0.52 + pow(sunAngle, 89.0) * 0.12;
   float disc = smoothstep(0.99982, 0.99996, sunAngle);
   color += vec3(1.78, 0.99, 0.52) * (halo + disc * 6.2) * (1.0 - 0.93 * fog);
+#endif
   color = mix(color, haze, fog * (0.72 + 0.19 * (1.0 - max(0.0, ray.y))));
 #ifdef HDR_OUTPUT
   pixel = present(color, 1.0);
@@ -1146,7 +1223,9 @@ export class Renderer {
     this.materialDetail = options.detail === false ? null : createMaterialDetail(gl);
     const post = options.post === false ? null : new PostPipeline(gl, program);
     this.post = post?.available ? post : null;
-    const hdr = this.post ? '\n#define HDR_OUTPUT\n#define USE_AO' : '';
+    const atmosphere = this.post ? new Atmosphere(gl, program, unit(SUN)) : null;
+    this.atmosphere = atmosphere?.available ? atmosphere : null;
+    const hdr = (this.post ? '\n#define HDR_OUTPUT\n#define USE_AO' : '') + (this.atmosphere ? '\n#define PHYSICAL_SKY' : '');
     const shadows = this.shadowMap ? '\n#define USE_SHADOWS' : '';
     const wetReflection = this.reflectionProbe?.available ? '\n#define USE_WET_REFLECTION' : '';
     const microstructure = this.materialDetail ? '\n#define USE_MATERIAL_DETAIL' : '';
@@ -1156,11 +1235,11 @@ export class Renderer {
       ['mvp', 'model', 'unjittered', 'previous', 'eye', 'sun', 'fog', 'eyeAir', 'galleryOrigin', 'galleryAxis', 'galleryRoof',
         'galleryPillar', 'mountainShade', 'headLamp', 'rearLamp', 'lampAxis', 'lampRight',
         'exposure', 'skyline[0]', 'hasSkyline', 'lightMvp', 'sunlightMap', 'castShadows', 'wetMirror', 'wetProbe',
-        'materialDetail', 'detailControl', 'occlusionMap', 'screenTexel']);
+        'materialDetail', 'detailControl', 'occlusionMap', 'screenTexel', ...atmosphereUniforms]);
     this.distantShader = program(gl, plain(meshVertex), plain(distantFragment),
-      ['mvp', 'model', 'unjittered', 'previous', 'eye', 'sun', 'fog', 'eyeAir']);
+      ['mvp', 'model', 'unjittered', 'previous', 'eye', 'sun', 'fog', 'eyeAir', ...atmosphereUniforms]);
     this.skyShader = program(gl, skyVertex, plain(skyFragment),
-      ['forward', 'right', 'up', 'sun', 'field', 'fog', 'unjittered', 'previousSky']);
+      ['forward', 'right', 'up', 'sun', 'field', 'fog', 'unjittered', 'previousSky', ...atmosphereUniforms]);
     this.particleShader = program(gl, particleVertex, plain(particleFragment), ['mvp', 'pixelScale']);
     this.prepassShader = this.post ? program(gl, prepassVertex, sunlightFragment, ['mvp', 'model']) : null;
     this.motionModels = new Map();
@@ -1405,6 +1484,7 @@ export class Renderer {
     const sun = unit(camera.sun ?? this.sun ?? SUN);
     const fog = clamp(camera.fog ?? 0, 0, 1);
 
+    this.atmosphere?.update(eye[1]);
     gl.depthFunc(gl.LESS);
     gl.depthMask(true);
     gl.disable(gl.BLEND);
@@ -1416,6 +1496,7 @@ export class Renderer {
     gl.useProgram(this.meshShader.program);
     gl.uniformMatrix4fv(meshUniforms.mvp, false, vpJittered);
     gl.uniformMatrix4fv(meshUniforms.unjittered, false, vp);
+    this.atmosphere?.apply(meshUniforms, eye[1]);
     if (post) {
       gl.uniform1i(meshUniforms.occlusionMap, 4);
       gl.uniform2f(meshUniforms.screenTexel, 1 / width, 1 / height);
@@ -1554,6 +1635,7 @@ export class Renderer {
       gl.uniformMatrix4fv(uniforms.unjittered, false, vp);
       gl.uniformMatrix4fv(uniforms.previous, false, previousVP);
       gl.uniformMatrix4fv(uniforms.model, false, IDENTITY);
+      this.atmosphere?.apply(uniforms, eye[1]);
       gl.uniform3fv(uniforms.eye, eye);
       gl.uniform3fv(uniforms.sun, sun);
       gl.uniform2f(uniforms.fog, fog, fogHeight);
@@ -1574,6 +1656,7 @@ export class Renderer {
     gl.uniform3fv(sky.sun, sun);
     gl.uniform2f(sky.field, tanWide, tanHalf);
     gl.uniform1f(sky.fog, fog);
+    this.atmosphere?.apply(sky, eye[1]);
     // Directions at infinity: the sky moves with camera rotation only.
     const rotationOnly = m => { const r = m.slice(); r[12] = r[13] = r[14] = 0; return r; };
     gl.uniformMatrix4fv(sky.unjittered, false, rotationOnly(vp));
