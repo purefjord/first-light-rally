@@ -4,6 +4,7 @@ import { DETAIL_METRES, DETAIL_PAD, DETAIL_SIZE, DETAIL_WIDTH, createMaterialDet
 import { carGeometryVertex } from './car-geometry.js';
 import { PostPipeline } from './post.js';
 import { Atmosphere, atmosphereGLSL, atmosphereUniforms } from './atmosphere.js';
+import { EnvironmentProbe, PROBE_UNIT } from './probe.js';
 
 // The world uses metres, +Y up and +Z forward. Material IDs are shared by the
 // stage and car builders so geometry can stay independent of the renderer.
@@ -659,7 +660,18 @@ float sunVisibility(float direct) {
   return 1.0;
 }
 
+#ifdef USE_IBL
+uniform samplerCube environmentMap;
+uniform float probeReady;
+#endif
 vec3 environmentReflection(vec3 ray, float blur) {
+#ifdef USE_IBL
+  if (probeReady > 0.5) {
+    // Callers pass blur = 0.026 + 0.58 * roughness^2.
+    float roughness = sqrt(clamp((blur - 0.026) / 0.58, 0.0, 1.0));
+    return textureLod(environmentMap, ray, roughness * 5.0).rgb;
+  }
+#endif
   float crest = 0.15;
   if (hasSkyline > 0.5) {
     float angle = (atan(ray.x, ray.z) + 3.14159265) * (24.0 / 6.28318531);
@@ -970,10 +982,12 @@ void main() {
     base *= terrainTone;
     base += vec3(0.010, 0.015, 0.020) * (1.0 - skylight) * exposedRock;
   } else if (mat == 5 || mat == 6 || mat == 12 || mat == 15 || mat == 16) {
-    float roughness = mat == 12 ? 0.21 + polish : mat == 16 ? 0.31 : mat == 5 ? 0.40 : 0.13;
+    float roughness = mat == 12 ? 0.075 + polish : mat == 16 ? 0.31 : mat == 5 ? 0.40 : 0.06;
     vec3 reflectance = mat == 5 ? mix(vec3(0.06), sqrt(base) * 0.64, 0.31)
       : mat == 15 ? vec3(0.62, 0.69, 0.73) : vec3(0.040);
-    float variance = normalVariance(n);
+    // Specular antialiasing measures the geometric normal's screen-space change;
+    // the orange-peel micro-normal varies every pixel and would blur every reflection.
+    float variance = normalVariance(geometryNormal);
     float alphaSquared = filteredAlphaSquared(roughness, variance);
     float reflectionBlur = 0.026 + sqrt(alphaSquared) * 0.58;
     vec3 ray = reflect(-view, n);
@@ -997,9 +1011,11 @@ void main() {
       float flake = filteredGrain(local.xz + local.y * vec2(0.43, 0.77), 119.0);
       vec3 substrate = specularSun(n, view, filteredAlphaSquared(0.47, variance), binder)
         * (1.0 + flake * 0.24);
+      // Pigmented binder albedo of a red solid paint is ~0.4, well below the
+      // vertex tint; the clear coat reflects with its full Fresnel weight.
       vec3 transmission = 1.0 - interfaceF;
-      base *= 0.93 * transmission;
-      specular += reflection * (interfaceF * 0.78 + binder * transmission * 0.22)
+      base *= 0.58 * transmission;
+      specular += reflection * (interfaceF + binder * transmission * 0.22)
         + highlight + sunlight * substrate * transmission * transmission;
     } else if (mat == 16) {
       float frequency = local.x * 330.0;
@@ -1225,7 +1241,10 @@ export class Renderer {
     this.post = post?.available ? post : null;
     const atmosphere = this.post ? new Atmosphere(gl, program, unit(SUN)) : null;
     this.atmosphere = atmosphere?.available ? atmosphere : null;
-    const hdr = (this.post ? '\n#define HDR_OUTPUT\n#define USE_AO' : '') + (this.atmosphere ? '\n#define PHYSICAL_SKY' : '');
+    const probe = this.atmosphere ? new EnvironmentProbe(gl, program) : null;
+    this.probe = probe?.available ? probe : null;
+    const hdr = (this.post ? '\n#define HDR_OUTPUT\n#define USE_AO' : '') + (this.atmosphere ? '\n#define PHYSICAL_SKY' : '')
+      + (this.probe ? '\n#define USE_IBL' : '');
     const shadows = this.shadowMap ? '\n#define USE_SHADOWS' : '';
     const wetReflection = this.reflectionProbe?.available ? '\n#define USE_WET_REFLECTION' : '';
     const microstructure = this.materialDetail ? '\n#define USE_MATERIAL_DETAIL' : '';
@@ -1235,7 +1254,8 @@ export class Renderer {
       ['mvp', 'model', 'unjittered', 'previous', 'eye', 'sun', 'fog', 'eyeAir', 'galleryOrigin', 'galleryAxis', 'galleryRoof',
         'galleryPillar', 'mountainShade', 'headLamp', 'rearLamp', 'lampAxis', 'lampRight',
         'exposure', 'skyline[0]', 'hasSkyline', 'lightMvp', 'sunlightMap', 'castShadows', 'wetMirror', 'wetProbe',
-        'materialDetail', 'detailControl', 'occlusionMap', 'screenTexel', ...atmosphereUniforms]);
+        'materialDetail', 'detailControl', 'occlusionMap', 'screenTexel', 'environmentMap', 'probeReady',
+        ...atmosphereUniforms]);
     this.distantShader = program(gl, plain(meshVertex), plain(distantFragment),
       ['mvp', 'model', 'unjittered', 'previous', 'eye', 'sun', 'fog', 'eyeAir', ...atmosphereUniforms]);
     this.skyShader = program(gl, skyVertex, plain(skyFragment),
@@ -1460,6 +1480,57 @@ export class Renderer {
     return light.matrix;
   }
 
+  // One cube face per frame around the car: static scenery with the cheap
+  // distant shader, then the sky. A full cycle triggers the GGX prefilter.
+  captureEnvironment(camera, drawables, sun, fog) {
+    const { gl, probe } = this;
+    const v = camera.vehicle;
+    const center = v ? [v.x, (v.y ?? 0) + 1.15, v.z] : camera.eye.slice();
+    const face = probe.beginFace();
+    const vp = viewProjection(center, face.right, face.up, face.forward, 1, 1, 0.25, 6000);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LESS);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+    const fogHeight = camera.fogCeiling ?? FOG_CEILING;
+    const heightInMist = clamp((center[1] - fogHeight) * 0.034, 0, 11);
+    const scenery = this.distantShader.uniforms;
+    gl.useProgram(this.distantShader.program);
+    gl.uniformMatrix4fv(scenery.mvp, false, vp);
+    gl.uniformMatrix4fv(scenery.unjittered, false, vp);
+    gl.uniformMatrix4fv(scenery.previous, false, vp);
+    gl.uniformMatrix4fv(scenery.model, false, IDENTITY);
+    gl.uniform3fv(scenery.eye, center);
+    gl.uniform3fv(scenery.sun, sun);
+    gl.uniform2f(scenery.fog, fog, fogHeight);
+    gl.uniform2f(scenery.eyeAir, heightInMist, Math.exp(-heightInMist));
+    this.atmosphere.apply(scenery, center[1]);
+    for (const entry of drawables) {
+      const mesh = entry.mesh ?? entry;
+      if (!mesh.count || entry.model || entry.transparent) continue;
+      gl.bindVertexArray(mesh.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+    }
+    gl.depthFunc(gl.LEQUAL);
+    gl.depthMask(false);
+    const sky = this.skyShader.uniforms;
+    gl.useProgram(this.skyShader.program);
+    gl.uniform3fv(sky.forward, face.forward);
+    gl.uniform3fv(sky.right, face.right);
+    gl.uniform3fv(sky.up, face.up);
+    gl.uniform3fv(sky.sun, sun);
+    gl.uniform2f(sky.field, 1, 1);
+    gl.uniform1f(sky.fog, fog);
+    gl.uniformMatrix4fv(sky.unjittered, false, IDENTITY);
+    gl.uniformMatrix4fv(sky.previousSky, false, IDENTITY);
+    this.atmosphere.apply(sky, center[1]);
+    gl.bindVertexArray(this.skyVAO);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.depthMask(true);
+    gl.depthFunc(gl.LESS);
+    probe.advance();
+  }
+
   render(camera, drawables, particles = EMPTY) {
     const { gl } = this;
     const [width, height] = this.resize(camera.scale);
@@ -1491,9 +1562,14 @@ export class Renderer {
     const lightMatrix = this.shadowMap && camera.shadows !== false
       ? this.drawSunlightMap(camera, drawables, sun, forward) : null;
     const wetPass = this.reflectionProbe?.draw(camera, drawables, vp, sun);
+    if (this.probe) this.captureEnvironment(camera, drawables, sun, fog);
     if (lightMatrix || wetPass) gl.viewport(0, 0, width, height);
     const meshUniforms = this.meshShader.uniforms;
     gl.useProgram(this.meshShader.program);
+    if (this.probe) {
+      gl.uniform1i(meshUniforms.environmentMap, PROBE_UNIT);
+      gl.uniform1f(meshUniforms.probeReady, this.probe.ready ? 1 : 0);
+    }
     gl.uniformMatrix4fv(meshUniforms.mvp, false, vpJittered);
     gl.uniformMatrix4fv(meshUniforms.unjittered, false, vp);
     this.atmosphere?.apply(meshUniforms, eye[1]);

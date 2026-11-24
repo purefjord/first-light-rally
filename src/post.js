@@ -328,6 +328,7 @@ uniform sampler2D motionMap;
 uniform sampler2D aoMap;
 uniform float debugView; // 0 picture, 1 motion vectors (px), 2 ambient occlusion
 uniform vec3 balance;    // white balance gains (camera "daylight" setting at dawn)
+uniform samplerCube probeMap;
 vec3 agxContrast(vec3 x) {
   vec3 x2 = x * x;
   vec3 x4 = x2 * x2;
@@ -355,7 +356,14 @@ void main() {
     if (debugView < 1.5) {
       vec2 px = texture(motionMap, uv).xy / texel;
       result = vec4(clamp(abs(px) / 8.0, 0.0, 1.0), length(px) < 0.25 ? 0.25 : 0.0, 1.0);
-    } else result = vec4(vec3(texture(aoMap, uv).r), 1.0);
+    } else if (debugView < 2.5) result = vec4(vec3(texture(aoMap, uv).r), 1.0);
+    else {
+      // Environment probe as an equirectangular panorama (debug 3 = sharp, 4 = mip 3).
+      float phi = (uv.x - 0.5) * 6.2831853, theta = (1.0 - uv.y) * 3.14159265;
+      vec3 d = vec3(sin(theta) * cos(phi), cos(theta), sin(theta) * sin(phi));
+      vec3 c = textureLod(probeMap, d, debugView > 3.5 ? 3.0 : 0.0).rgb * texture(exposureMap, vec2(0.5)).r;
+      result = vec4(agx(c), 1.0);
+    }
     return;
   }
   vec3 c = texture(colorMap, uv).rgb;
@@ -402,7 +410,7 @@ export class PostPipeline {
         bloomDown: make(bloomDown, ['source', 'texel', 'first']),
         bloomUp: make(bloomUp, ['source', 'texel', 'spread']),
         final: make(finalPass, ['colorMap', 'bloomMap', 'exposureMap', 'texel', 'look', 'grade',
-          'motionMap', 'aoMap', 'debugView', 'balance']),
+          'motionMap', 'aoMap', 'debugView', 'balance', 'probeMap']),
       };
     } catch (error) {
       console.warn('HDR pipeline unavailable:', error.message);
@@ -649,6 +657,7 @@ export class PostPipeline {
       gl.uniform1i(u.aoMap, this.bind('ao', UNIT + 4, this.ao.texture));
       gl.uniform1f(u.debugView, settings.debugView ?? 0);
       gl.uniform3fv(u.balance, settings.balance);
+      gl.uniform1i(u.probeMap, 14);
     });
     gl.activeTexture(gl.TEXTURE0);
     gl.enable(gl.DEPTH_TEST);

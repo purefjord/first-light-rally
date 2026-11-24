@@ -42,6 +42,8 @@ def main():
     ap.add_argument("--height", type=int, default=1080)
     ap.add_argument("--channel", default="chrome")
     ap.add_argument("--post", default="", help='JSON post settings override, e.g. {"power":1.2}')
+    ap.add_argument("--debug", type=lambda s: [int(v) for v in s.split(",")], default=[],
+                    help="also capture debug views: 1 motion, 2 AO, 3 probe panorama, 4 probe mip 3")
     args = ap.parse_args()
     out = args.out
     out.mkdir(parents=True, exist_ok=True)
@@ -65,6 +67,11 @@ def main():
             page.wait_for_function("n => window.__firstLight.photoFrames() >= n", arg=args.frames, timeout=60000)
             path = out / f"{name}.png"
             page.screenshot(path=str(path))
+            for view in args.debug:
+                page.evaluate("v => window.__firstLight.post({debugView: v})", view)
+                page.wait_for_timeout(80)
+                page.screenshot(path=str(out / f"{name}-debug{view}.png"))
+                page.evaluate("window.__firstLight.post({debugView: 0})")
             shots.append((name, path))
             print(name, flush=True)
         browser.close()
