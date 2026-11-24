@@ -628,16 +628,56 @@ function galleryRoadJoints(mesh, sectionStart, sectionEnd) {
   }
 }
 
-function guardrail(mesh, a, b, side) {
-  const waves = [[4.77, .41], [4.72, .45], [4.84, .53], [4.72, .62], [4.77, .68]];
-  for (let i = 0; i < waves.length - 1; i++) {
-    const [lo, h0] = waves[i];
-    const [hi, h1] = waves[i + 1];
-    const top = i === 1 || i === 3;
-    const points = [roadPoint(a, lo * side, h0), roadPoint(b, lo * side, h0),
-      roadPoint(b, hi * side, h1), roadPoint(a, hi * side, h1)];
-    mesh.quad(...(side > 0 ? points : points.reverse()), top ? '#9ba4ab' : '#737d85', MAT.METAL);
+// W-beam guardrail: a 312 mm two-wave beam, top at ~0.75 m, on C-posts every
+// 4 m with spacer blocks. The ends ramp down and flare into the ground.
+const BEAM_BACK = 4.84;
+const W_PROFILE = Array.from({ length: 13 }, (_, i) => {
+  const t = i / 12;
+  return [.083 * (.5 - .5 * Math.cos(t * Math.PI * 4)), .312 * t];
+});
+
+function railEnds(s, lo, hi) {
+  const ramp = Math.min(smooth(lo, lo + 7, s), 1 - smooth(hi - 7, hi, s));
+  return { drop: -.78 * (1 - ramp), flare: .7 * (1 - ramp) * (1 - ramp) };
+}
+
+function guardrail(mesh, a, b, side, lo, hi) {
+  const ends = [railEnds(a.s, lo, hi), railEnds(b.s, lo, hi)];
+  const point = (p, end, depth, h) => roadPoint(p, (BEAM_BACK - depth + end.flare) * side, .43 + h + end.drop);
+  for (let i = 0; i < W_PROFILE.length - 1; i++) {
+    const [d0, h0] = W_PROFILE[i], [d1, h1] = W_PROFILE[i + 1];
+    const crest = d0 + d1 > .1;
+    // Galvanised steel, greyer and dirtier toward the road spray at the bottom.
+    const grime = .78 + .22 * (i / 12) + .05 * noise(a.s * .21 + side, i);
+    const tone = (crest ? .64 : .52) * grime;
+    const color = [tone * .97, tone, tone * 1.02];
+    const points = [point(a, ends[0], d0, h0), point(b, ends[1], d0, h0), point(b, ends[1], d1, h1), point(a, ends[0], d1, h1)];
+    mesh.quad(...(side > 0 ? points : points.reverse()), color, MAT.METAL);
   }
+  // Rolled top edge and the back of the beam, seen from outside the road.
+  const top = [point(a, ends[0], 0, .312), point(b, ends[1], 0, .312)];
+  const back = [roadPoint(a, (BEAM_BACK + .004 + ends[0].flare) * side, .43 + ends[0].drop),
+    roadPoint(b, (BEAM_BACK + .004 + ends[1].flare) * side, .43 + ends[1].drop)];
+  mesh.quad(back[0], back[1], copy(back[1], top[1][1]), copy(back[0], top[0][1]), '#646d72', MAT.METAL);
+}
+
+function railPost(mesh, p, side, lo, hi) {
+  const { drop, flare } = railEnds(p.s, lo, hi);
+  if (drop < -.3) return;
+  const base = BEAM_BACK + flare;
+  const y = roadHeight(p, base * side) + drop;
+  const at = (x0, x1) => side > 0 ? [x0, x1] : [-x1, -x0];
+  // Spacer block between beam and post, then a C-post: two flanges and a web.
+  const [s0, s1] = at(base, base + .15);
+  structure(mesh, p, s0, s1, -.04, .04, y + .47, y + .70, '#5f686d', MAT.METAL);
+  const [f0, f1] = at(base + .15, base + .17);
+  structure(mesh, p, f0, f1, -.05, .05, y - .35, y + .72, '#59636a', MAT.METAL);
+  const [w0, w1] = at(base + .15, base + .27);
+  structure(mesh, p, w0, w1, -.05, -.04, y - .35, y + .72, '#4d565b', MAT.METAL);
+  structure(mesh, p, w0, w1, .04, .05, y - .35, y + .72, '#4d565b', MAT.METAL);
+  // Button-head bolts on the beam's middle fold.
+  const [b0, b1] = at(base - .025, base - .002);
+  for (const h of [.555, .615]) structure(mesh, p, b0, b1, -.018, .018, y + h, y + h + .03, '#3d4549', MAT.METAL);
 }
 
 function cloudLineViaduct(renderer, drawables) {
@@ -710,12 +750,8 @@ function roadSection(renderer, drawables, start, end) {
     }
     for (const [lo, hi, side] of RAILS) {
       if (s < lo || s >= hi) continue;
-      guardrail(props, a, b, side);
-      if ((s - start) % 6 === 0) {
-        const pos = 4.95 * side;
-        const y = roadHeight(a, pos);
-        structure(props, a, pos - .072, pos + .072, -.064, .064, y - .24, y + .73, '#535d62', MAT.METAL);
-      }
+      guardrail(props, a, b, side, lo, hi);
+      if (s % 4 === 0) railPost(props, a, side, lo, hi);
     }
     a = b;
     leftA = leftB;
@@ -925,6 +961,23 @@ function gallery(renderer, drawables) {
     if (Math.round((s - GALLERY.start - 4.45) / 9) % 3 === 1) galleryRoofDrain(mesh, p);
     if (s < GALLERY.end - 8) galleryWallDetails(mesh, p);
   }
+  // Icicles along the open side, where meltwater off the sunlit roof refreezes.
+  const ice = new MeshBuilder();
+  const drip = seeded(4401);
+  for (let s = GALLERY.start + .3; s < GALLERY.end - .3; s += .12 + drip() * .26) {
+    const cluster = Math.max(0, noise(s * .37 + 3, 7.1)) ** 1.4;
+    const length = .04 + 1.1 * cluster * drip() + .08 * drip();
+    const p = sample(s);
+    const offset = 6.03 + drip() * .11;
+    const radius = .012 + .035 * Math.sqrt(length);
+    const top = p.y + 5.44, tip = location(p, offset, 0, top - length);
+    const ring = Array.from({ length: 4 }, (_, i) => {
+      const a = i * Math.PI / 2 + drip();
+      return location(p, offset + Math.cos(a) * radius, Math.sin(a) * radius, top);
+    });
+    for (let i = 0; i < 4; i++) ice.triangle(ring[i], ring[(i + 1) % 4], tip, [.80, .89, .94, .62], MAT.GLASS);
+  }
+  drawables.push({ mesh: renderer.upload(ice.build()), transparent: true });
   for (const p of [start, end]) {
     structure(mesh, p, -7.26, 6.25, -.29, .33, p.y + 5.19, p.y + 5.99, CONCRETE, MAT.CONCRETE);
     structure(mesh, p, -6.52, -5.09, -.46, .46, p.y - 1.15, p.y + 5.82, CONCRETE, MAT.CONCRETE);

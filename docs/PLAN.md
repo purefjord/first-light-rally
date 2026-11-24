@@ -95,7 +95,11 @@ screenshots from fixed stations in `docs/shots/<milestone>/`, STATUS.md updated,
   shadowed AO and sparkle glints. Sparse alpine grass and dwarf shrubs poking through lower down.
 - *Exit:* the mountains look carved by erosion, not blown into shape.
 
-### M4 — Forest, rocks, set dressing
+### M4 — Forest, rocks, set dressing *(done 2026-11-25, rescoped)*
+- Rescoped: the stage is at the treeline (2,145 → 1,935 m), so a sparse Kampfzone of ~1,600
+  card-built spruce/stone pine + ~800 dwarf pine instead of a mass forest with impostors. Rocks as
+  chiselled slabs in the faces. Props done: W-beam guardrail, gallery icicles. Not done: signs,
+  snow fence, delineator rebuild, gallery staining.
 - Procedural conifer generator → near trees (trunk + branch whorls + generated needle-card
   clusters with alpha-to-coverage under TAA), mid LOD, **octahedral impostors** baked at load for
   distance. Tens of thousands of instances, wind sway, snow loading on branches.

@@ -1,10 +1,11 @@
 # Status
 
-**State (2026-11-24): M0–M3 done (M3 = GPU terrain + polish); M4 (forest, rocks, props) next.**
-522 KB / 1,400 KB. Tests green (qa-sim, qa-dynamics, node --test 10/10, qa-production), run times
-bit-identical (1:52.993 / 1:53.736 / 1:53.636). Whole frame 3.9 ms GPU median (p95 4.7) at 1080p
-on the Arc B580. Page ready ~3.9 s (was 2.55 s before M3; most of it is terrain shader compile).
-Plan: `docs/PLAN.md`. Before/after frames: `docs/shots/{v1.5,m1,m2,m3,m3b}/` (m2 = before M3).
+**State (2026-11-25): M0–M4 done (M3 terrain, M4 treeline/rocks/props); M5 (road) next.**
+560 KB / 1,400 KB. Tests green (qa-sim, qa-dynamics, node --test 10/10, qa-production), run times
+bit-identical (1:52.993 / 1:53.736 / 1:53.636). Whole frame 4.8 ms GPU median (p95 6.2) at 1080p
+on the Arc B580. Page ready ~4.7 s (was 2.55 s before M3: ~1.1 s shader compile, ~0.4 s trees +
+rocks, ~0.45 s terrain bake) — close to the 5 s budget; M9 must claw it back (parallel compile).
+Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c}/` (m2 = before M3).
 
 ## Session log
 - **2026-11-24** — Took ownership of v1.5 (Codex build) from Downloads; git baseline `e1ef7b2`.
@@ -26,6 +27,12 @@ Plan: `docs/PLAN.md`. Before/after frames: `docs/shots/{v1.5,m1,m2,m3,m3b}/` (m2
   spruce/pine silhouettes), hashed alpha test shared by prepass/main (TAA softens it), 0.5 test in
   shadows. Near trees (<75 m from road) are full branch structures; far ones are crossed silhouette
   cards + a horizontal crown card (otherwise invisible from above). Old cones = no-float fallback.
+- **2026-11-25** — M4b rocks (`src/rocks.js`, MAT.STONE 20): chiselled icosphere slabs set into
+  faces >45° within 140 m of the road, boulders on scree (~1,900, 37 MB verts, ~0.3 s to build).
+  M4c props: W-beam guardrail (real profile, C-posts every 4 m, spacers, bolts, ramped/flared
+  ends — `guardrail`/`railPost`), gallery icicles (glass, transparent pass).
+  `lookdev.py --view NAME=JSON` for ad-hoc cameras (photo mode parks the car at `s`; pick an `s`
+  away from the shot). User hasn't given a verdict on M3/M4 yet.
 
 ## NEXT STEPS
 1. Start the server (from the project folder): `node tools/build.mjs; node tools/serve.mjs`
@@ -33,15 +40,15 @@ Plan: `docs/PLAN.md`. Before/after frames: `docs/shots/{v1.5,m1,m2,m3,m3b}/` (m2
 2. Baseline frames before touching anything:
    `uv run --with playwright --with pillow python tools/lookdev.py <scratchpad>/look-before`
    then read `<out>/sheet.jpg`.
-3. **Ask the user for a verdict on the terrain** (they have the game; `docs/shots/m3b/sheet.jpg`).
-4. **M4 forest, rocks, set dressing** (PLAN.md): the cone conifers are now the weakest thing on
-   screen next to the terrain. Trees are placed in `environment.js` `makeTrees` on
-   `groundHeight` (baked ground). Boulders from `roadside()`.
-   Terrain nits left over (not blocking): near-vertical cut walls (fence station, right) show big
-   flat heightfield triangles — needs 3D rock meshes (M4 outcrops); snow on steep faces still a
-   bit blotchy; snow-cone teeth at wall feet in `vista`; shrubs not done; horizon/`mountainShade`
-   still uses CPU `mountainHeight` (no erosion) — fine so far.
-   Roadside snow banks are faceted MAT.SNOW meshes → M5.
+3. **Ask the user for a verdict on terrain + treeline** (`docs/shots/m4a`, `m4b`, `m4c` sheets).
+4. **M5 road** (PLAN.md): asphalt wear/patches/sealant/worn paint, slush and salt at the edges,
+   *ploughed snowbanks* replacing the faceted MAT.SNOW shoulder bands (`shoulder()` in
+   environment.js — the most visible remaining eyesore next to the road), wet-road SSR, tyre marks.
+   Leftovers, not blocking: old box delineator posts and snow poles (`reflector()`), old
+   `roadside()` boulders/grass tufts, signs; stone-pine tufts read a bit papery up close; snow on
+   steep faces a bit blotchy; snow-cone teeth at wall feet in `vista`; trees only inside the
+   1344 m road area; shadow-map stair steps on the road edge (pre-existing); GPU went 3.9 → 4.8 ms
+   over M4 (check per-pass if it matters).
 5. Optional M2 polish: mist light shafts, crisper/warmer clouds, probe 256².
 6. Every milestone: tests (commands below), lookdev before/after → `docs/shots/<m>/`, update this
    file, commit.
