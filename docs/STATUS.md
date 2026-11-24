@@ -1,9 +1,9 @@
 # Status
 
-**State (2026-11-25): M0–M4 done (M3 terrain, M4 treeline/rocks/props); M5 (road) next.**
-560 KB / 1,400 KB. Tests green (qa-sim, qa-dynamics, node --test 10/10, qa-production), run times
-bit-identical (1:52.993 / 1:53.736 / 1:53.636). Whole frame 4.8 ms GPU median (p95 6.2) at 1080p
-on the Arc B580. Page ready ~4.7 s (was 2.55 s before M3: ~1.1 s shader compile, ~0.4 s trees +
+**State (2026-11-25, handoff): M0–M4 done (M3 terrain, M4 treeline/rocks/props); M5 (road) next.**
+560 KB / 1,400 KB. Tests green at handoff (qa-sim, qa-dynamics, node --test 10/10, qa-production),
+run times bit-identical (1:52.993 / 1:53.736 / 1:53.636). Whole frame 4.3–4.8 ms GPU median
+(p95 ~6–7) at 1080p on the Arc B580 (headless runs vary ±0.5 ms). Page ready ~4.7 s (was 2.55 s before M3: ~1.1 s shader compile, ~0.4 s trees +
 rocks, ~0.45 s terrain bake) — close to the 5 s budget; M9 must claw it back (parallel compile).
 Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c}/` (m2 = before M3).
 
@@ -44,7 +44,9 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c}/` (m2 
 2. Baseline frames before touching anything:
    `uv run --with playwright --with pillow python tools/lookdev.py <scratchpad>/look-before`
    then read `<out>/sheet.jpg`.
-3. **Ask the user for a verdict on terrain + treeline** (`docs/shots/m4a`, `m4b`, `m4c` sheets).
+3. **Ask how the tree fix looked** — the user drove the build with the silhouette-core trees
+   (commit `41c339a`) right before this handoff; no reply yet. Their only feedback so far is the
+   tree-sheet complaint (now fixed). If they flag more, fix that before starting M5.
 4. **M5 road** (PLAN.md): asphalt wear/patches/sealant/worn paint, slush and salt at the edges,
    *ploughed snowbanks* replacing the faceted MAT.SNOW shoulder bands (`shoulder()` in
    environment.js — the most visible remaining eyesore next to the road), wet-road SSR, tyre marks.
@@ -114,6 +116,14 @@ Perf: `uv run --with playwright python tools/shots.py <out> --skip-intro --stop 
 - Shell-quoted edits (python/node heredocs) eat backslash-n escapes, and Python on Windows
   writes CRLF — use the Edit tool for anything with escapes; keep files LF.
 - qa-production runs the bundle in a vm sandbox with no `performance` global.
+- Inside `node -e "..."` in Git Bash, backticks run as command substitution and eat text — write
+  docs with the Edit tool. Sed with `//` comments in the pattern breaks; use node or Edit.
+- Alpha cards: anything a camera can see edge-on becomes a visible sheet. Near trees need the
+  silhouette core; far trees need the horizontal crown card (seen from above).
+- Placement / geometry random streams: adding a `random()` call reshuffles every later tree/rock
+  shape — expected, but it changes all before/after frames.
+- The dev server on :4173 may already be running from an earlier session (EADDRINUSE on start is
+  harmless). The user plays it via `Start-Process "http://127.0.0.1:4173/first-light-rally/"`.
 
 Known nits: favicon 404s in console; GTAO slightly noisy on the car under motion; the original
 README/RENDERING/VALIDATION docs overstate v1.5 visuals (rewrite at M9).
