@@ -1,10 +1,10 @@
 # Status
 
-**State (2026-11-24): M0–M2 done; M3a (GPU terrain) done, M3b (terrain polish) next.** 518 KB / 1,400 KB.
-Tests green (qa-sim, qa-dynamics, node --test 10/10, qa-production), run times bit-identical
-(1:52.993 / 1:53.736 / 1:53.636). Whole frame 4.0 ms GPU median (p95 4.7) at 1080p on the Arc B580.
-Page ready ~3.8 s (was 2.55 s before M3; +0.7 s is terrain shader compile).
-Plan: `docs/PLAN.md`. Before/after frames: `docs/shots/{v1.5,m1,m2,m3}/` (m2 = before M3).
+**State (2026-11-24): M0–M3 done (M3 = GPU terrain + polish); M4 (forest, rocks, props) next.**
+522 KB / 1,400 KB. Tests green (qa-sim, qa-dynamics, node --test 10/10, qa-production), run times
+bit-identical (1:52.993 / 1:53.736 / 1:53.636). Whole frame 3.9 ms GPU median (p95 4.7) at 1080p
+on the Arc B580. Page ready ~3.9 s (was 2.55 s before M3; most of it is terrain shader compile).
+Plan: `docs/PLAN.md`. Before/after frames: `docs/shots/{v1.5,m1,m2,m3,m3b}/` (m2 = before M3).
 
 ## Session log
 - **2026-11-24** — Took ownership of v1.5 (Codex build) from Downloads; git baseline `e1ef7b2`.
@@ -13,7 +13,11 @@ Plan: `docs/PLAN.md`. Before/after frames: `docs/shots/{v1.5,m1,m2,m3}/` (m2 = b
 - **2026-11-24 (later)** — M3a: terrain moved to the GPU (`src/terrain.js`). Massif + exact road
   corridor + slope-steered erosion baked at load into a 4097² heightfield, drawn as an instanced
   CDLOD quadtree, shaded per pixel (rock strata, couloir snow, scree). Old land mesh kept only as
-  the no-float fallback. User has not seen M3 yet.
+  the no-float fallback. User launched it once ("launch it for me?"), no verdict yet.
+- **2026-11-24 (later)** — M3b polish: Voronoi joint plates + sparse cracks on steep rock
+  (`fracture()`, scaled by steepness — on gentle rock they read as paving tiles), wrapped diffuse
+  on snow, dry grass below ~300 m where wind strips gentle slopes, valley-floor dunes filled with
+  drift (bake, judged at 48 m), erosion allowed on road cuts >10 m above the road and >14 m out.
 
 ## NEXT STEPS
 1. Start the server (from the project folder): `node tools/build.mjs; node tools/serve.mjs`
@@ -21,17 +25,17 @@ Plan: `docs/PLAN.md`. Before/after frames: `docs/shots/{v1.5,m1,m2,m3}/` (m2 = b
 2. Baseline frames before touching anything:
    `uv run --with playwright --with pillow python tools/lookdev.py <scratchpad>/look-before`
    then read `<out>/sheet.jpg`.
-3. **M3b terrain polish** (judge on `docs/shots/m3/sheet.jpg`, stations `vista`, `sky-away`, `finish`):
-   - rock is soft/mushy up close (sky-away foreground, finish cut slope): add crisp fracture
-     detail (voronoi cracks / ridged micro-relief) on steep rock, maybe a 2nd height octave in-shader;
-   - snow on steep faces is still blotchy in places; spiky "cones" at wall feet in `vista`;
-   - snow BRDF: wrap/subsurface softening + blue shadowed AO (plan item, not done);
-   - sparse alpine grass / dwarf shrubs low down (plan item, not done); valley floor at y=-69
-     shows big dune waves (from `mountainHeight` fracture noise);
-   - horizon/`mountainShade` still uses CPU `mountainHeight` (no erosion) — fine so far.
-   Then M4 (forest, rocks, props). Roadside snow banks are faceted MAT.SNOW meshes → M5.
-4. Optional M2 polish: mist light shafts, crisper/warmer clouds, probe 256².
-5. Every milestone: tests (commands below), lookdev before/after → `docs/shots/<m>/`, update this
+3. **Ask the user for a verdict on the terrain** (they have the game; `docs/shots/m3b/sheet.jpg`).
+4. **M4 forest, rocks, set dressing** (PLAN.md): the cone conifers are now the weakest thing on
+   screen next to the terrain. Trees are placed in `environment.js` `makeTrees` on
+   `groundHeight` (baked ground). Boulders from `roadside()`.
+   Terrain nits left over (not blocking): near-vertical cut walls (fence station, right) show big
+   flat heightfield triangles — needs 3D rock meshes (M4 outcrops); snow on steep faces still a
+   bit blotchy; snow-cone teeth at wall feet in `vista`; shrubs not done; horizon/`mountainShade`
+   still uses CPU `mountainHeight` (no erosion) — fine so far.
+   Roadside snow banks are faceted MAT.SNOW meshes → M5.
+5. Optional M2 polish: mist light shafts, crisper/warmer clouds, probe 256².
+6. Every milestone: tests (commands below), lookdev before/after → `docs/shots/<m>/`, update this
    file, commit.
 
 Tests: `node tools/build.mjs; node tools/qa-sim.mjs; node tools/qa-dynamics.mjs;

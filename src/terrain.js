@@ -163,7 +163,14 @@ void main() {
     baseAt(xz + vec2(0.0, E), 3.0) - baseAt(xz - vec2(0.0, E), 3.0)) / (2.0 * E);
   float allowance = corridor(xz).b;
   float slope = length(grad);
-  float strength = smoothstep(0.12, 0.75, slope) * allowance;
+  // Valley floors: drifted snow fills the dunes of the massif noise. Flatness
+  // is judged at 48 m, where the dunes average out but real slopes do not.
+  const float F = 48.0;
+  float wide = length(vec2(baseAt(xz + vec2(F, 0.0), 5.0) - baseAt(xz - vec2(F, 0.0), 5.0),
+    baseAt(xz + vec2(0.0, F), 5.0) - baseAt(xz - vec2(0.0, F), 5.0))) / (2.0 * F);
+  float floorFill = (1.0 - smoothstep(0.05, 0.20, wide)) * allowance;
+  base = mix(base, baseAt(xz, 4.5), floorFill * 0.85);
+  float strength = smoothstep(0.12, 0.75, slope) * allowance * (1.0 - floorFill);
   float amplitude = 30.0 * strength * (0.55 + 0.45 * smoothstep(40.0, 420.0, base));
   float sum = 0.0, a = 1.0, cell = 150.0;
   vec2 steer = grad;
@@ -359,6 +366,43 @@ vec3 bump(vec3 n, vec3 p, float frequency, float strength, out float value) {
   return normalize(n - (g - n * dot(n, g)));
 }
 
+// Fractured rock: every Voronoi cell is a flat plate with its own tilt, and
+// the cell borders are cracks. Returns the tilt (cell plane units) and the
+// approximate distance to the nearest border in cells.
+vec3 facets(vec2 c) {
+  vec2 cell = floor(c), f = c - cell;
+  float d1 = 8.0, d2 = 8.0;
+  vec2 id = cell;
+  for (int j = -1; j <= 1; j++) {
+    for (int i = -1; i <= 1; i++) {
+      vec2 o = cell + vec2(i, j);
+      vec2 r = vec2(i, j) + vec2(hash21(o), hash21(o + 17.31)) * 0.9 - f;
+      float d = dot(r, r);
+      if (d < d1) { d2 = d1; d1 = d; id = o; }
+      else if (d < d2) d2 = d;
+    }
+  }
+  vec2 tilt = vec2(hash21(id + 3.7), hash21(id - 5.1)) * 2.0 - 1.0;
+  return vec3(tilt, 0.5 * (sqrt(d2) - sqrt(d1)));
+}
+// Plates and cracks at one scale, on the plane (u, v); darkens rock in cracks.
+vec3 fracture(vec3 n, vec3 p, vec3 u, vec3 v, float size, float strength, float footprint,
+    float cracks, inout float shade) {
+  float fade = 1.0 - smoothstep(0.06, 0.22, footprint / size);
+  if (fade < 0.01) return n;
+  // Joint sets: plates are long along the gently dipping strata, short across.
+  const mat2 R = mat2(0.97, 0.24, -0.24, 0.97);
+  vec2 c = R * vec2(dot(p, u), dot(p, v)) / size * vec2(0.26, 1.0);
+  vec3 plate = facets(c);
+  float width = 0.03 + 1.2 * footprint / size;
+  // Only some borders open into cracks; the rest are tight seams.
+  float open = cracks * smoothstep(0.55, 0.78, noise21(c * vec2(0.9, 0.3) + 9.1));
+  shade *= 1.0 - 0.34 * open * (1.0 - smoothstep(0.0, width, plate.z)) * fade;
+  vec2 tilt = plate.xy * vec2(0.26, 1.0) * R;
+  vec3 g = (u * tilt.x + v * tilt.y) * strength * fade;
+  return normalize(n - (g - n * dot(n, g)));
+}
+
 // Two octaves of rotated value noise on each projection plane, faded out as
 // the pixel footprint approaches the wavelength (returns 0.5 when filtered).
 float planeNoise(vec2 c, float f, float footprint) {
@@ -423,7 +467,7 @@ Ground terrainGround(vec3 p) {
   float layer = p.y * 0.17 + dot(p.xz, vec2(0.023, -0.015)) + 3.2 * n1 + 1.1 * n2;
   float bands = (smoothstep(0.2, 0.8, 0.5 + 0.5 * sin(layer * 6.2831853)) - 0.5)
     * (1.0 - smoothstep(0.15, 0.45, fwidth(layer))) * steep;
-  float tone = clamp(0.5 + 0.55 * (n2 - 0.5) + 0.30 * bands + 0.35 * (n3 - 0.5), 0.0, 1.0);
+  float tone = clamp(0.5 + 0.55 * (n2 - 0.5) + 0.18 * bands + 0.35 * (n3 - 0.5), 0.0, 1.0);
   vec3 rock = mix(vec3(0.046, 0.047, 0.050), vec3(0.150, 0.145, 0.136), tone);
   // Iron staining and lichen-dark streaks.
   rock = mix(rock, rock * vec3(1.25, 0.95, 0.72), smoothstep(0.58, 0.80, n1) * 0.6);
@@ -432,20 +476,37 @@ Ground terrainGround(vec3 p) {
   float scree = smoothstep(0.60, 0.74, broad.y) * (1.0 - smoothstep(0.82, 0.95, broad.y))
     * smoothstep(-0.15, 0.35, hollow - 0.4 * ridge);
   rock = mix(rock, vec3(0.150, 0.146, 0.138) * (0.85 + 0.3 * n4), scree * 0.75);
+  // Below ~300 m the wind strips gentle slopes down to dry alpine grass, not rock.
+  float meadow = (1.0 - smoothstep(180.0, 330.0, p.y + 60.0 * (n1 - 0.5)))
+    * smoothstep(0.66, 0.84, broad.y) * (1.0 - crag);
+  vec3 grass = mix(vec3(0.085, 0.070, 0.040), vec3(0.150, 0.125, 0.072), n3) * (0.8 + 0.4 * n4);
+  rock = mix(rock, grass, meadow);
 
   float value = 0.0;
   vec3 detail = n;
 #ifndef TERRAIN_COARSE
-  float rockDetail = 1.0 - snow;
+  float rockDetail = (1.0 - snow) * (1.0 - meadow);
   if (rockDetail > 0.01) {
-    detail = bump(detail, p, 0.23, 0.34 * rockDetail, value);
+    detail = bump(detail, p, 0.23, 0.20 * rockDetail, value);
     rock *= 0.92 + 0.30 * value;
-    detail = bump(detail, p, 0.91, 0.16 * rockDetail, value);
-    rock *= 0.9 + 0.4 * value;
+    // Plates and cracks on the plane the surface faces most.
+    vec3 u = vec3(1.0, 0.0, 0.0), v = vec3(0.0, 0.0, 1.0);
+    if (broad.y < 0.7) {
+      u = abs(broad.x) > abs(broad.z) ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+      v = vec3(0.0, 1.0, 0.0);
+    }
+    float shade = 1.0;
+    // Joint plates belong to faces; gentle rock is glacier-smoothed slab.
+    float joints = rockDetail * (0.2 + 0.8 * steep);
+    detail = fracture(detail, p, u, v, 3.4, 0.40 * joints, footprint, steep, shade);
+    detail = fracture(detail, p + 7.7, u, v, 0.95, 0.24 * joints, footprint, 0.0, shade);
+    rock *= mix(1.0, shade, rockDetail);
   }
   // Wind ripples on the snow, elongated across the prevailing wind.
   vec3 ripple = vec3(dot(p.xz, vec2(0.633, -0.774)) * 0.35, p.y, dot(p.xz, vec2(0.774, 0.633)) * 1.6);
-  detail = bump(detail, ripple, 1.0, 0.10 * snow, value);
+  float drift;
+  detail = bump(detail, ripple, 1.0, 0.10 * snow, drift);
+  value += drift * snow;
 #endif
   vec3 snowColor = vec3(0.80, 0.82, 0.85) * (0.95 + 0.05 * n2 + 0.04 * value);
   vec3 albedo = mix(rock, snowColor, snow);

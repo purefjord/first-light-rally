@@ -904,6 +904,10 @@ void main() {
   float incidence = max(dot(n, view), 0.0);
   float skylight = max(0.0, n.y);
   float direct = max(0.0, dot(n, sun));
+#ifdef TERRAIN_MAP
+  // Light scatters inside snow: its terminator is soft, not a hard n.l edge.
+  direct = mix(direct, max(0.0, (dot(n, sun) + 0.28) / 1.28), ground.snow);
+#endif
   vec2 portal = galleryLighting();
   float gallery = portal.x;
   float receiver = max(0.0, dot(geometryNormal, sun));

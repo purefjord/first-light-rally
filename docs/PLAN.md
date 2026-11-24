@@ -81,11 +81,11 @@ screenshots from fixed stations in `docs/shots/<milestone>/`, STATUS.md updated,
   paint and glass reflect the actual world.
 - *Exit:* the hero shot reads as a real dawn even with the old terrain.
 
-### M3 — Terrain (largest share of the screen) *(M3a done 2026-11-24: GPU heightfield, erosion, CDLOD, per-pixel materials; M3b polish open, see STATUS)*
+### M3 — Terrain (largest share of the screen) *(done 2026-11-24: GPU heightfield, erosion, CDLOD, per-pixel rock/snow/grass; leftovers in STATUS)*
 - Done as: 4097² R32F heightfield at 1.5 m over the whole 6144 m world (no separate near/far
   levels), exact CPU corridor texture for the road, slope-steered gully erosion (no thermal
-  talus yet), instanced CDLOD with geomorphing. Open: crisp rock fracture detail up close, snow
-  BRDF softening, alpine grass/shrubs, scree as geometry.
+  talus yet), instanced CDLOD with geomorphing, Voronoi joint plates on rock faces, wrapped snow
+  diffuse, dry grass low down. Not done: shrubs, scree as geometry, 3D overhangs on vertical cuts.
 - GPU-generated heightfield (≈4k² near, coarser far): domain-warped ridged noise plus an
   **erosion filter** (gully/ridge networks) and thermal talus. Constrained by `course.js` so the
   road, cuts and fills stay exactly where physics expects them.

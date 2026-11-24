@@ -264,7 +264,10 @@ function bakeCorridor() {
       }
       data[k] = height;
       data[k + 1] = weight;
-      data[k + 2] = smooth(40, 100, near.distance) * (1 - smooth(.3, 3, cut));
+      // Cut faces high above the road may erode too, well clear of the shoulders.
+      const above = near.p ? height - near.p.y : 0;
+      const face = smooth(14, 30, near.distance) * smooth(10, 35, above);
+      data[k + 2] = Math.max(smooth(40, 100, near.distance), face) * (1 - smooth(.3, 3, cut));
     }
   }
   return { x: CLOSE_LAND.left, z: CLOSE_LAND.back, step, texels, data };
