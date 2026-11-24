@@ -1,10 +1,10 @@
 # Status
 
-**2026-11-24 — M0, M1, M2 done.** 430 KB / 1,400 KB. Suite green, run times bit-identical.
-Whole frame 3.7 ms GPU median at 1080p on the Arc B580 (shots.py --gpu).
+**2026-11-24 — M0, M1, M2 done.** 478 KB / 1,400 KB. Suite green, run times bit-identical.
+Whole frame 4.0 ms GPU median at 1080p on the Arc B580 (shots.py --gpu).
 
 ## What exists
-- **M0 tooling:** `tools/lookdev.py` (14 deterministic photo-mode stations → PNG/JPG + sheet.jpg;
+- **M0 tooling:** `tools/lookdev.py` (16 deterministic photo-mode stations → PNG/JPG + sheet.jpg;
   `--post '{json}'` overrides grading live), `tools/shots.py` (real-time QA-driven run; `--stop S`,
   `--debug-views` = motion vectors + AO, `--gpu` = WebGL command time). QA API (`?qa`):
   `__firstLight.photo({s, offset, view: chase|cockpit|hero|finish|trackside, at, side, height, fov})`,
