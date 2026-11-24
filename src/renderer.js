@@ -14,7 +14,7 @@ import { SPRAY_UNIT, foliageAlphaGLSL, foliageDepthFragment, foliageDepthVertex,
 export const MAT = Object.freeze({
   DIFFUSE: 0, ROAD: 1, WET: 2, SNOW: 3, ROCK: 4, METAL: 5, GLASS: 6,
   EMISSIVE: 7, RUBBER: 8, TREE: 9, CONCRETE: 10, DECAL: 11, PAINT: 12,
-  SHADOW: 13, TERRAIN: 14, MIRROR: 15, LENS: 16, LEATHER: 17, TIRE: 18, FOLIAGE: 19
+  SHADOW: 13, TERRAIN: 14, MIRROR: 15, LENS: 16, LEATHER: 17, TIRE: 18, FOLIAGE: 19, STONE: 20
 });
 
 const STRIDE = 11;
@@ -997,6 +997,19 @@ void main() {
       vec3 glint = specularSun(rippled, view, alphaSquared, vec3(0.020));
       specular += vec3(1.31, 0.86, 0.46) * glint * film * warmLight;
     }
+  } else if (mat == 20) {
+    // Gneiss blocks (rocks.js): mottled tone projected on the planes the face
+    // looks along, faint dipping strata, and snow lying on the top faces.
+    vec3 w3 = pow(abs(n), vec3(4.0));
+    w3 /= w3.x + w3.y + w3.z;
+    float mott = w3.x * noise21(world.zy * 0.43) + w3.y * noise21(world.xz * 0.43 + 7.0) + w3.z * noise21(world.xy * 0.43 - 3.0);
+    float fine = w3.x * noise21(world.zy * 2.3 + 5.0) + w3.y * noise21(world.xz * 2.3 + 3.0) + w3.z * noise21(world.xy * 2.3 - 9.0);
+    fine = mix(0.5, fine, detailVisibility(vec2(dot(world, vec3(2.3)), world.y * 2.3)));
+    float layer = sin((world.y * 0.9 + dot(world.xz, vec2(0.12, -0.08)) + mott * 2.0) * 6.2831853)
+      * (1.0 - smoothstep(0.2, 0.6, fwidth(world.y * 0.9)));
+    base *= 0.62 + 0.55 * mott + 0.30 * (fine - 0.5) + 0.08 * layer;
+    float cap = smoothstep(0.58, 0.82, n.y + 0.35 * (noise21(world.xz * 0.7) - 0.5));
+    base = mix(base, vec3(0.74, 0.77, 0.80), cap);
   } else if (mat == 3 || mat == 4 || mat == 10) {
     vec2 stone = world.xz + world.y * vec2(0.31, 0.86);
     float mottling = noise21(stone * 0.64);

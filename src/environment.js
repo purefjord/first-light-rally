@@ -1,6 +1,7 @@
 import { MeshBuilder, MAT } from './renderer.js';
 import { Terrain } from './terrain.js';
 import { bakeSprays, growTree } from './forest.js';
+import { rock } from './rocks.js';
 import {
   COURSE_MIN, COURSE_MAX, COURSE_LENGTH, ROAD_HALF_WIDTH, GALLERY, WET, FENCE, SECTORS,
   ROAD_JOINTS, DRAIN_GRATES, sample, samples, wetEdge, roadHeight, roadPoint, roadJointS, smooth,
@@ -1301,6 +1302,70 @@ export function forestSites() {
   return sites;
 }
 
+// Outcrops set into faces steeper than ~45 degrees, boulders on scree slopes.
+// Clear of the carriageway, the gallery, the viaduct piers and the sight line.
+export function rockSites() {
+  const random = seeded(31337);
+  const sites = [];
+  const ground = (x, z) => groundHeight(x, z);
+  for (let z0 = CLOSE_LAND.back + 3; z0 < CLOSE_LAND.front - 8; z0 += 5) {
+    for (let x0 = CLOSE_LAND.left + 3; x0 < CLOSE_LAND.right - 8; x0 += 5) {
+      const x = x0 + random() * 4, z = z0 + random() * 4;
+      const [r1, r2, r3, r4, r5, r6, r7] = [random(), random(), random(), random(), random(), random(), random()];
+      const near = nearestRoad(x, z);
+      if (near.distance < 8) continue;
+      const s = near.p?.s ?? -1e3;
+      if (near.distance < 32 && ((s > GALLERY.start - 12 && s < GALLERY.end + 12) ||
+          (s > VIADUCT.start - 12 && s < VIADUCT.end + 12))) continue;
+      const viewT = z / fenceView.z;
+      if (viewT > 0 && viewT < 1 && Math.abs(x - viewT * fenceView.x) < 22) continue;
+      const y = ground(x, z);
+      const gx = (ground(x + 2, z) - ground(x - 2, z)) / 4, gz = (ground(x, z + 2) - ground(x, z - 2)) / 4;
+      const slope = Math.hypot(gx, gz);
+      const tone = [.31 + .07 * r6, .30 + .06 * r6, .285 + .05 * r6];
+      const level = near.distance < 30 ? 2 : 1;
+      if (slope > 1 && near.distance < 140 && r1 < .22 - .12 * smooth(40, 140, near.distance)) {
+        let size = 2.2 + 4.5 * r2;
+        size = Math.min(size, near.distance - 6);
+        if (size < 1) continue;
+        const up = normalized([-gx, 1, -gz]);
+        const along = normalized([up[2], 0, -up[0]]);
+        const across = cross3(along, up);
+        const thick = .28 + .2 * r3;
+        const sink = size * thick * .45;
+        sites.push({ center: [x - up[0] * sink, y - up[1] * sink, z - up[2] * sink],
+          axes: [along, up, across], size: [size * (1.2 + .6 * r4), size * thick, size * (.7 + .4 * r5)], tone, level,
+          distance: near.distance, seed: r7 });
+      } else if (slope > .3 && slope < 1 && r5 < .008 + .05 * smooth(.6, 1, slope)) {
+        const size = (.4 + 1.4 * r2) * (.6 + .6 * r3);
+        if (near.distance - size < 7) continue;
+        const a = r4 * 6.283;
+        const along = [Math.cos(a), 0, Math.sin(a)], up = [0, 1, 0];
+        sites.push({ center: [x, y + size * .2, z], axes: [along, up, cross3(along, up)],
+          size: [size * (1 + .4 * r1), size * (.55 + .3 * r6), size], tone, level, distance: near.distance, seed: r7 });
+      }
+    }
+  }
+  return sites;
+}
+
+const normalized = a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+
+function makeRocks(renderer, drawables) {
+  const CHUNK = 96;
+  const chunks = new Map();
+  for (const site of rockSites()) {
+    const id = key(Math.floor(site.center[0] / CHUNK), Math.floor(site.center[2] / CHUNK));
+    if (!chunks.has(id)) chunks.set(id, { mesh: new MeshBuilder(), shadow: false });
+    const chunk = chunks.get(id);
+    rock(chunk.mesh, MAT.STONE, site.center, site.axes, site.size, site.tone,
+      seeded((site.seed * 4294967296) >>> 0), site.level);
+    if (site.distance < 60) chunk.shadow = true;
+  }
+  for (const { mesh, shadow } of chunks.values()) add(renderer, drawables, mesh, undefined, !shadow);
+}
+
 function makeForest(renderer, drawables) {
   const CHUNK = 96;
   const chunks = new Map();
@@ -1450,7 +1515,10 @@ export function buildEnvironment(renderer) {
   fence(renderer, drawables);
   roadside(renderer, drawables);
   const tTrees = now();
-  if (bakedGround) makeForest(renderer, drawables);
+  if (bakedGround) {
+    makeForest(renderer, drawables);
+    makeRocks(renderer, drawables);
+  }
   else makeTrees(renderer, drawables);
   if (renderer.terrain) renderer.terrain.timing.trees = now() - tTrees;
   if (!bakedGround) makeLand(renderer, drawables);
