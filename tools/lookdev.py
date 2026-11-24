@@ -32,6 +32,10 @@ STATIONS = [
     # Sky studies from the ridge: toward the low sun, and away from it.
     ("sky-sun",     dict(s=228, view="chase", eye=[74, 238, 205], target=[74 + 590, 238 + 330, 205 + 740], fov=1.1)),
     ("sky-away",    dict(s=228, view="chase", eye=[74, 238, 205], target=[74 - 620, 238 + 300, 205 + 480], fov=1.1)),
+    # Terrain studies (M3): piers of the cloud-line viaduct seen from the lower
+    # switchback, and the massifs to the north from high above the stage.
+    ("viaduct",     dict(s=2100, view="chase", eye=[472, 101.5, 425], target=[405, 152, 360], fov=1.0)),
+    ("vista",       dict(s=1260, view="chase", eye=[300, 380, 200], target=[900, 430, 2300], fov=0.9)),
 ]
 
 

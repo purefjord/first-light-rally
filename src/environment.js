@@ -1,4 +1,5 @@
 import { MeshBuilder, MAT } from './renderer.js';
+import { Terrain } from './terrain.js';
 import {
   COURSE_MIN, COURSE_MAX, COURSE_LENGTH, ROAD_HALF_WIDTH, GALLERY, WET, FENCE, SECTORS,
   ROAD_JOINTS, DRAIN_GRATES, sample, samples, wetEdge, roadHeight, roadPoint, roadJointS, smooth,
@@ -133,7 +134,7 @@ function noise(x, z) {
 
 // Massif centres and the direction of each main arête. Smaller crests create
 // the saddles and spurs between the principal summits.
-const summits = [
+export const summits = [
   [-484, 543, 650, 980, 575, -.98], [-598, 734, 736, 765, 560, -.81],
   [-790, 979, 815, 966, 695, -.77], [-1104, 1321, 711, 952, 807, -.1],
   [-1437, 1703, 825, 1080, 865, -.47], [-769, 1721, 972, 904, 762, .91],
@@ -187,6 +188,11 @@ export function mountainHeight(x, z) {
 const fenceView = { x: 480, y: 214, z: 896 };
 
 function terrain(x, z, near = nearestRoad(x, z)) {
+  return specialCuts(x, z, roadTerrain(x, z, near), near);
+}
+
+// The massif with the road's shelf, banks and talus cut into it.
+function roadTerrain(x, z, near) {
   let height = mountainHeight(x, z);
   if (near.distance < 110) {
     const p = near.p;
@@ -213,6 +219,11 @@ function terrain(x, z, near = nearestRoad(x, z)) {
       height = mix(height, Math.min(height, talus), highCut * (1 - smooth(76, 109, distance)));
     }
   }
+  return height;
+}
+
+// Cuts that keep sight lines and the lower switchback clear of the hillside.
+function specialCuts(x, z, height, near) {
   height = cloudLineCut(x, z, height);
   // The glacial drainage below the gate leaves a view to the lower fence.
   const viewT = (z + 9.6) / (fenceView.z + 9.6);
@@ -225,6 +236,43 @@ function terrain(x, z, near = nearestRoad(x, z)) {
   }
   return height;
 }
+
+// Exact CPU terrain around the road for the GPU heightfield bake (terrain.js):
+// per 2 m texel the cut height, how much of it to use, and how much erosion
+// detail the bake may add there (none near the road or in the sight-line cuts).
+function bakeCorridor() {
+  const step = 2;
+  const texels = (CLOSE_LAND.right - CLOSE_LAND.left) / step + 1;
+  const data = new Float32Array(texels * texels * 4);
+  for (let j = 0, k = 0; j < texels; j++) {
+    const z = CLOSE_LAND.back + j * step;
+    const viewT = (z + 9.6) / (fenceView.z + 9.6);
+    const viewX = mix(-6.13, fenceView.x, viewT);
+    for (let i = 0; i < texels; i++, k += 4) {
+      const x = CLOSE_LAND.left + i * step;
+      const near = nearestRoad(x, z);
+      const road = near.distance < 125;
+      const special = (x >= 347 && x <= 580 && z >= 207 && z <= 568) ||
+        (viewT > .014 && viewT < .89 && Math.abs(x - viewX) < 31);
+      let height = 0, weight = 0, cut = 0;
+      if (road || special) {
+        const shelf = roadTerrain(x, z, near);
+        height = specialCuts(x, z, shelf, near);
+        cut = Math.abs(height - shelf);
+        weight = road ? 1 - smooth(110, 125, near.distance) : 0;
+        if (cut > .001) weight = 1;
+      }
+      data[k] = height;
+      data[k + 1] = weight;
+      data[k + 2] = smooth(40, 100, near.distance) * (1 - smooth(.3, 3, cut));
+    }
+  }
+  return { x: CLOSE_LAND.left, z: CLOSE_LAND.back, step, texels, data };
+}
+
+// Ground under scenery: the baked GPU terrain when present, else the mesh.
+let groundHeight = (x, z) => terrainMeshHeight(x, z);
+let bakedGround = false;
 
 function detailedCell(x, z) {
   return LAND_CUTS.some(rectangle => contains(rectangle, x, z));
@@ -395,6 +443,8 @@ function availableShoulder(p, side) {
   return 26;
 }
 
+const BANK_EDGE = 11.2;
+
 function shoulder(mesh, a, b, side, widthA, widthB) {
   const levels = [ROAD_HALF_WIDTH, 4.61, 4.98, 5.42, 5.94, 6.8, 8.5, 11.2, 16, 23, 26];
   function point(p, width, level) {
@@ -408,6 +458,8 @@ function shoulder(mesh, a, b, side, widthA, widthB) {
       const slope = terrain(q[0], q[2]);
       q[1] = mix(q[1] - .03, slope + .13, smooth(8.2, Math.max(8.35, Math.min(17, width - .1)), Math.abs(offset)));
     }
+    // With baked ground the bank ends on the terrain itself at 11.2 m.
+    if (bakedGround && level >= BANK_EDGE) q[1] = groundHeight(q[0], q[2]) + .04;
     return q;
   }
   function normal(p, level) {
@@ -426,7 +478,8 @@ function shoulder(mesh, a, b, side, widthA, widthB) {
     const shade = .34 + .50 * clean + abrasion * (1 - clean * .58) - .072 * packed;
     return [shade + .05 * brine + .028 * (1 - clean), shade + .034, shade + .063 - .019 * brine];
   }
-  for (let i = 0; i < levels.length - 1; i++) {
+  const bands = bakedGround ? levels.indexOf(BANK_EDGE) : levels.length - 1;
+  for (let i = 0; i < bands; i++) {
     if (levels[i] > widthA && levels[i] > widthB) break;
     const a1 = point(a, widthA, levels[i]);
     const a2 = point(a, widthA, levels[i + 1]);
@@ -442,7 +495,7 @@ function shoulder(mesh, a, b, side, widthA, widthB) {
       const terrainColor = groundColor(q[0], q[1], q[2], normal(p, level), level);
       return color.map((value, j) => mix(value, terrainColor[j], smooth(8.5, 17, level)));
     });
-    mesh.quad(...points, shade, i < 6 ? MAT.SNOW : (MAT.TERRAIN ?? MAT.ROCK),
+    mesh.quad(...points, shade, i < 6 || bakedGround ? MAT.SNOW : (MAT.TERRAIN ?? MAT.ROCK),
       i < 6 ? mapping.map(([p, level]) => normal(p, level)) : undefined);
   }
 }
@@ -600,7 +653,7 @@ function cloudLineViaduct(renderer, drawables) {
     }
     for (let s = s0 + 6; s < end; s += 12) {
       const p = sample(s);
-      const base = terrainMeshHeight(p.x, p.z) - 1;
+      const base = groundHeight(p.x, p.z) - 1;
       const deck = p.y - 1.32;
       if (deck - base < 2.8) continue;
       structure(mesh, p, -3.35, 3.35, -1.21, 1.21, deck - 1.0, deck, '#929993', MAT.CONCRETE);
@@ -611,7 +664,7 @@ function cloudLineViaduct(renderer, drawables) {
       for (const x of [-2.53, 2.53]) {
         const corner = (side, along) => {
           const at = location(p, x + side * 1.3, along * 1.15, 0);
-          return terrainMeshHeight(at[0], at[2]);
+          return groundHeight(at[0], at[2]);
         };
         const foot = Math.min(corner(-1, -1), corner(-1, 1), corner(1, -1), corner(1, 1)) - .75;
         const toe = Math.min(deck - 1, foot + 2.6);
@@ -1042,7 +1095,7 @@ function fence(renderer, drawables) {
       const t = i / spans;
       const x = mix(x0, x1, t);
       const z = mix(z0, z1, t);
-      const y = segment === 0 ? mix(neck[1], terrainMeshHeight(x, z), t) : terrainMeshHeight(x, z);
+      const y = segment === 0 ? mix(neck[1], groundHeight(x, z), t) : groundHeight(x, z);
       return { x, y, z, tx, tz, rx: tz, rz: -tx, bank: 0, s: 0 };
     }
     for (let i = 0; i < spans; i++) {
@@ -1230,7 +1283,7 @@ function makeTrees(renderer, drawables) {
           const density = .12 + .60 * (1 - smooth(119, 276, y));
           if (random() > cluster * density) continue;
           const style = seeded((random() * 4294967296) >>> 0);
-          const ground = Math.min(y, terrainMeshHeight(x, z)) - .42;
+          const ground = (bakedGround ? groundHeight(x, z) : Math.min(y, terrainMeshHeight(x, z))) - .42;
           const height = 3.0 + Math.pow(random(), .76) * (y > 205 ? 9.8 : 13.5);
           if (near.distance > 130) distantConifer(mesh, x, ground, z, height, style);
           else conifer(mesh, x, ground, z, height, style, near.distance);
@@ -1303,8 +1356,27 @@ function roadside(renderer, drawables) {
   add(renderer, drawables, props);
 }
 
+// Load-time breakdown for the QA API (the integration sandbox has no performance clock).
+const now = () => globalThis.performance?.now() ?? Date.now();
+
 export function buildEnvironment(renderer) {
+  const tStart = now();
   const drawables = [];
+  // The GPU heightfield replaces the vertex-coloured land where float render
+  // targets exist; everything that stands on the ground then reads it back.
+  bakedGround = false;
+  groundHeight = (x, z) => terrainMeshHeight(x, z);
+  if (renderer.terrainSupported) {
+    const t0 = now();
+    const corridor = bakeCorridor();
+    const t1 = now();
+    const terrain = new Terrain(renderer.gl, renderer.compile, { summits, corridor });
+    const t2 = now();
+    renderer.attachTerrain(terrain);
+    terrain.timing = { corridor: t1 - t0, bake: t2 - t1, compile: now() - t2 };
+    groundHeight = (x, z) => terrain.heightAt(x, z);
+    bakedGround = true;
+  }
   for (let s = COURSE_MIN; s < COURSE_MAX; s += 140) {
     roadSection(renderer, drawables, s, Math.min(s + 140, COURSE_MAX));
   }
@@ -1314,8 +1386,11 @@ export function buildEnvironment(renderer) {
   beam(renderer, drawables, COURSE_LENGTH, 'FINISH');
   fence(renderer, drawables);
   roadside(renderer, drawables);
+  const tTrees = now();
   makeTrees(renderer, drawables);
-  makeLand(renderer, drawables);
+  if (renderer.terrain) renderer.terrain.timing.trees = now() - tTrees;
+  if (!bakedGround) makeLand(renderer, drawables);
   renderer.mountainHeight = mountainHeight;
+  if (renderer.terrain) renderer.terrain.timing.total = now() - tStart;
   return drawables;
 }

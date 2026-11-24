@@ -1,14 +1,19 @@
 # Status
 
-**State (2026-11-24): M0, M1, M2 done; M3 (terrain) is next.** 478 KB / 1,400 KB.
+**State (2026-11-24): M0–M2 done; M3a (GPU terrain) done, M3b (terrain polish) next.** 518 KB / 1,400 KB.
 Tests green (qa-sim, qa-dynamics, node --test 10/10, qa-production), run times bit-identical
-(1:52.993 / 1:53.736 / 1:53.636). Whole frame 4.0 ms GPU median at 1080p on the Arc B580.
-Plan: `docs/PLAN.md`. Before/after frames: `docs/shots/{v1.5,m1,m2}/`.
+(1:52.993 / 1:53.736 / 1:53.636). Whole frame 4.0 ms GPU median (p95 4.7) at 1080p on the Arc B580.
+Page ready ~3.8 s (was 2.55 s before M3; +0.7 s is terrain shader compile).
+Plan: `docs/PLAN.md`. Before/after frames: `docs/shots/{v1.5,m1,m2,m3}/` (m2 = before M3).
 
 ## Session log
 - **2026-11-24** — Took ownership of v1.5 (Codex build) from Downloads; git baseline `e1ef7b2`.
   M0 look-dev tooling, M1 HDR camera pipeline, M2 physical atmosphere + environment probe +
   volumetric clouds. User approved the plan ("go") and the M2 look; user has not yet driven it.
+- **2026-11-24 (later)** — M3a: terrain moved to the GPU (`src/terrain.js`). Massif + exact road
+  corridor + slope-steered erosion baked at load into a 4097² heightfield, drawn as an instanced
+  CDLOD quadtree, shaded per pixel (rock strata, couloir snow, scree). Old land mesh kept only as
+  the no-float fallback. User has not seen M3 yet.
 
 ## NEXT STEPS
 1. Start the server (from the project folder): `node tools/build.mjs; node tools/serve.mjs`
@@ -16,11 +21,15 @@ Plan: `docs/PLAN.md`. Before/after frames: `docs/shots/{v1.5,m1,m2}/`.
 2. Baseline frames before touching anything:
    `uv run --with playwright --with pillow python tools/lookdev.py <scratchpad>/look-before`
    then read `<out>/sheet.jpg`.
-3. **M3 terrain** (see PLAN.md): replace the CPU vertex-coloured land in `src/environment.js`
-   (`makeLand`, `terrain`, `mountainHeight`, `groundColor`) with a GPU heightfield + erosion filter +
-   CDLOD, rock strata / snow materials. Constraint: the road corridor from `src/course.js` must stay
-   exactly where it is (physics reads only course.js). `mountainHeight` is also used by the
-   renderer's skyline/horizon test (`drawHorizonUniforms`) — keep an equivalent.
+3. **M3b terrain polish** (judge on `docs/shots/m3/sheet.jpg`, stations `vista`, `sky-away`, `finish`):
+   - rock is soft/mushy up close (sky-away foreground, finish cut slope): add crisp fracture
+     detail (voronoi cracks / ridged micro-relief) on steep rock, maybe a 2nd height octave in-shader;
+   - snow on steep faces is still blotchy in places; spiky "cones" at wall feet in `vista`;
+   - snow BRDF: wrap/subsurface softening + blue shadowed AO (plan item, not done);
+   - sparse alpine grass / dwarf shrubs low down (plan item, not done); valley floor at y=-69
+     shows big dune waves (from `mountainHeight` fracture noise);
+   - horizon/`mountainShade` still uses CPU `mountainHeight` (no erosion) — fine so far.
+   Then M4 (forest, rocks, props). Roadside snow banks are faceted MAT.SNOW meshes → M5.
 4. Optional M2 polish: mist light shafts, crisper/warmer clouds, probe 256².
 5. Every milestone: tests (commands below), lookdev before/after → `docs/shots/<m>/`, update this
    file, commit.
@@ -36,7 +45,10 @@ Perf: `uv run --with playwright python tools/shots.py <out> --skip-intro --stop 
   Both use installed Chrome (`channel=chrome`; Playwright's bundled browser version mismatches).
   QA API (`?qa`): `__firstLight.photo({s, offset, view: chase|cockpit|hero|finish|trackside, at,
   side, height, fov, eye, target})`, `photoFrames()`, `post({...settings, debugView})` (1 motion,
-  2 AO, 3/4 probe panorama), `clouds({coverage, density})`, `atmosphere(lut, x, y)` readback.
+  2 AO, 3/4 probe panorama), `clouds({coverage, density})`, `atmosphere(lut, x, y)` readback,
+  `terrain()` → `{bakeMilliseconds, timing{corridor,bake,compile,trees,total}, worst{clearance,s,offset}}`
+  (clearance = road surface minus baked ground over the whole carriageway; must stay > 0, now 0.21 m).
+  Look-dev stations 18: + `viaduct` (piers from the lower switchback), `vista` (massifs from 380 m).
 - **M1 pipeline** (`src/post.js`): RGBA16F scene + RGBA16F motion (xy uv delta, z hero-car flag) +
   32F depth → depth prepass (invariant gl_Position) → GTAO (unit 4) → lit pass → TAA → motion blur
   (1/90 s, hero ×0.18) → auto-exposure → bloom → AgX + look + white balance → canvas.
@@ -46,9 +58,27 @@ Perf: `uv run --with playwright python tools/shots.py <out> --skip-intro --stop 
   snow bounce + valley-slope band), `src/probe.js` (128² cube around car, 1 face/frame, GGX prefilter,
   unit 14), `src/clouds.js` (cumulus 1500–2600 m, half-res march, noise units 15 / 9).
   Paint clearcoat 0.075, binder ×0.58. Grade: compensation −0.1, saturation 1.2, balance (0.9,1,1.16).
+- **M3a terrain** (`src/terrain.js`, wired in `environment.js` `buildEnvironment` + `renderer.js`
+  `attachTerrain`): needs `renderer.terrainSupported` (atmosphere/float targets +
+  OES_texture_float_linear), else the old `makeLand` mesh. Bake: `bakeCorridor()` (CPU, 2 m, 673²,
+  ~150 ms: exact `terrain()` height, its weight, erosion allowance — 0 within 40 m of the road and in
+  the sight-line cuts) → base pass (GLSL port of `mountainHeight`; **keep `massifGLSL` in step with
+  the JS**; the hash uses 32-bit wrap so it matches exactly) → erosion pass (5 octaves gully noise
+  steered by the 12 m fall line, carve capped by the 40 m downhill drop, ridged crags above 220 m) →
+  R32F height + RGBA8 fields (ridge, erosion strength, crag), both 4097² over 6144 m (1.5 m, texel
+  centres on the vertex lattice), mipmapped. Readbacks: 64² leaf min/max (culling) and the 1344 m
+  road area (`terrain.heightAt` → trees, viaduct piers, fence wing, shoulder bank edge).
+  Draw: CDLOD, 64×64 grid per node, leaf 96 m, range 300 m ×2 per level, geomorph in the vertex
+  shader (`terrainPoint`, shared by colour/depth/shadow/probe so positions are identical). Colour
+  pass = mesh fragment shader with `TERRAIN_MAP` (`mat` becomes a constant 14 so the compiler drops
+  the other materials); probe uses the distant shader with `TERRAIN_MAP` + `TERRAIN_COARSE`.
+  Material (`terrainFieldsGLSL`): cubic B-spline normals up close (bilinear gradients crease on the
+  texel grid), mip normals further out; noise projected on the planes the surface faces.
+  Shoulders stop at 11.2 m (`BANK_EDGE`) on the baked ground; the GPU terrain takes over beyond.
 - **Texture units:** 0 shadow, 1 wet mirror, 2 material detail, 3 car generator, 4 AO, 5–9 post
   (5 also cloud result during sky draw; 9 also 3D detail noise), 10–13 atmosphere LUTs,
-  14 probe cube, 15 3D shape noise. A unit may hold different *targets* but one program must not
+  14 probe cube, 15 3D shape noise (+ scratch 2D during the terrain bake), 16 terrain height,
+  17 terrain fields (units ≥16 rely on 32 combined units — true on ANGLE). A unit may hold different *targets* but one program must not
   sample two types on one unit; unset samplers default to unit 0 (shadow map!) — always set them.
 
 ## Gotchas (ANGLE / D3D11, this machine)
@@ -57,6 +87,10 @@ Perf: `uv run --with playwright python tools/shots.py <out> --skip-intro --stop 
 - Specular AA must use the geometric normal, not detail-perturbed normals.
 - Debug by visualising (debug views / temporary shader edits), not by guessing.
 - Headless rAF runs ~180 Hz; frame *interval* in reports is not GPU time — use `--gpu`.
+- Value noise on an axis-aligned lattice reads as blocky squares in lighting: rotate octaves.
+- Shell-quoted edits (python/node heredocs) eat backslash-n escapes, and Python on Windows
+  writes CRLF — use the Edit tool for anything with escapes; keep files LF.
+- qa-production runs the bundle in a vm sandbox with no `performance` global.
 
 Known nits: favicon 404s in console; GTAO slightly noisy on the car under motion; the original
 README/RENDERING/VALIDATION docs overstate v1.5 visuals (rewrite at M9).

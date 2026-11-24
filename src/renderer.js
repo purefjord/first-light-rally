@@ -6,6 +6,7 @@ import { PostPipeline } from './post.js';
 import { Atmosphere, atmosphereGLSL, atmosphereUniforms } from './atmosphere.js';
 import { EnvironmentProbe, PROBE_UNIT } from './probe.js';
 import { Clouds } from './clouds.js';
+import { terrainDepthVertex, terrainFieldsGLSL, terrainUniforms, terrainVertex } from './terrain.js';
 
 // The world uses metres, +Y up and +Z forward. Material IDs are shared by the
 // stage and car builders so geometry can stay independent of the renderer.
@@ -27,6 +28,12 @@ const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 
 const UP = [0, 1, 0];
 const EMPTY = [];
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
+const MESH_UNIFORMS = ['mvp', 'model', 'unjittered', 'previous', 'eye', 'sun', 'fog', 'eyeAir', 'galleryOrigin',
+  'galleryAxis', 'galleryRoof', 'galleryPillar', 'mountainShade', 'headLamp', 'rearLamp', 'lampAxis', 'lampRight',
+  'exposure', 'skyline[0]', 'hasSkyline', 'lightMvp', 'sunlightMap', 'castShadows', 'wetMirror', 'wetProbe',
+  'materialDetail', 'detailControl', 'occlusionMap', 'screenTexel', 'environmentMap', 'probeReady',
+  ...atmosphereUniforms];
+const DISTANT_UNIFORMS = ['mvp', 'model', 'unjittered', 'previous', 'eye', 'sun', 'fog', 'eyeAir', ...atmosphereUniforms];
 
 export function vehicleLampLevel(pose, fog = 0) {
   if (!pose) return 0;
@@ -576,8 +583,14 @@ in vec3 local;
 in vec4 tint;
 in vec4 currentClip;
 in vec4 previousClip;
+#ifdef TERRAIN_MAP
+// One material: the other branches fold away at compile time.
+const int mat = 14;
+const float vehicle = 0.0;
+#else
 flat in int mat;
 flat in float vehicle;
+#endif
 uniform vec3 eye;
 uniform vec3 sun;
 uniform vec2 fog;
@@ -611,6 +624,7 @@ layout(location=0) out vec4 pixel;
 layout(location=1) out vec4 motion;
 ${atmosphere}
 ${materialFields}
+${terrainFieldsGLSL}
 ${output}
 
 vec2 galleryLighting() {
@@ -869,6 +883,11 @@ void main() {
   vec3 view = toEye / max(0.001, distanceToEye);
   vec3 n = normalize(norm);
   vec3 geometryNormal = n;
+#ifdef TERRAIN_MAP
+  Ground ground = terrainGround(world);
+  n = ground.normal;
+  geometryNormal = ground.macro;
+#endif
   SurfaceDetail detail = SurfaceDetail(vec4(0.5, 0.5, 0.5, 0.78), n, 0.0);
   float polish = 0.0;
 #ifdef USE_MATERIAL_DETAIL
@@ -879,7 +898,9 @@ void main() {
   }
 #endif
   float terrainTone = 1.0, exposedRock = 0.0;
+#ifndef TERRAIN_MAP
   if (mat == 14) n = terrainSurface(n, terrainTone, exposedRock);
+#endif
   float incidence = max(dot(n, view), 0.0);
   float skylight = max(0.0, n.y);
   float direct = max(0.0, dot(n, sun));
@@ -901,6 +922,9 @@ void main() {
     illumination += vehicleLight(n);
   }
   vec3 base = tint.rgb * tint.rgb;
+#ifdef TERRAIN_MAP
+  base = ground.albedo;
+#endif
   float fresnel = fifth(1.0 - incidence);
   vec3 specular = vec3(0.0);
   float alpha = tint.a;
@@ -980,8 +1004,13 @@ void main() {
 #endif
     }
   } else if (mat == 14) {
+#ifdef TERRAIN_MAP
+    float grain = filteredGrain(world.xz + world.y * vec2(0.31, 0.86), 21.0);
+    specular += vec3(1.04, 0.89, 0.68) * max(0.0, grain - 0.37) * 0.26 * direct * warmLight * ground.sparkle;
+#else
     base *= terrainTone;
     base += vec3(0.010, 0.015, 0.020) * (1.0 - skylight) * exposedRock;
+#endif
   } else if (mat == 5 || mat == 6 || mat == 12 || mat == 15 || mat == 16) {
     float roughness = mat == 12 ? 0.075 + polish : mat == 16 ? 0.31 : mat == 5 ? 0.40 : 0.06;
     vec3 reflectance = mat == 5 ? mix(vec3(0.06), sqrt(base) * 0.64, 0.31)
@@ -1067,6 +1096,7 @@ uniform vec2 eyeAir;
 layout(location=0) out vec4 pixel;
 layout(location=1) out vec4 motion;
 ${atmosphere}
+${terrainFieldsGLSL}
 ${output}
 void main() {
   motion = screenMotion(currentClip, previousClip);
@@ -1074,9 +1104,14 @@ void main() {
   float distanceToEye = length(toEye);
   vec3 view = toEye / max(0.001, distanceToEye);
   vec3 n = normalize(norm);
+  vec3 base = tint.rgb * tint.rgb;
+#ifdef TERRAIN_MAP
+  Ground ground = terrainGround(world);
+  n = ground.normal;
+  base = ground.albedo;
+#endif
   float direct = max(dot(n, sun), 0.0) * tint.a;
   vec3 beam = directSunlight() * direct * (1.0 - fog.x * 0.84);
-  vec3 base = tint.rgb * tint.rgb;
   vec3 radiance = base * (openSkyLight(n, sun, fog.x) + beam);
   pixel = present(aerialPerspective(radiance, world, view, distanceToEye, fog, eyeAir), 1.0);
 }
@@ -1261,14 +1296,16 @@ export class Renderer {
     const microstructure = this.materialDetail ? '\n#define USE_MATERIAL_DETAIL' : '';
     const variant = source => source.replace('#version 300 es', '#version 300 es' + hdr + shadows + wetReflection + microstructure);
     const plain = source => source.replace('#version 300 es', '#version 300 es' + hdr);
-    this.meshShader = program(gl, variant(meshVertex), variant(meshFragment),
-      ['mvp', 'model', 'unjittered', 'previous', 'eye', 'sun', 'fog', 'eyeAir', 'galleryOrigin', 'galleryAxis', 'galleryRoof',
-        'galleryPillar', 'mountainShade', 'headLamp', 'rearLamp', 'lampAxis', 'lampRight',
-        'exposure', 'skyline[0]', 'hasSkyline', 'lightMvp', 'sunlightMap', 'castShadows', 'wetMirror', 'wetProbe',
-        'materialDetail', 'detailControl', 'occlusionMap', 'screenTexel', 'environmentMap', 'probeReady',
-        ...atmosphereUniforms]);
-    this.distantShader = program(gl, plain(meshVertex), plain(distantFragment),
-      ['mvp', 'model', 'unjittered', 'previous', 'eye', 'sun', 'fog', 'eyeAir', ...atmosphereUniforms]);
+    this.variant = variant;
+    this.plain = plain;
+    this.compile = program;
+    this.meshShader = program(gl, variant(meshVertex), variant(meshFragment), MESH_UNIFORMS);
+    this.distantShader = program(gl, plain(meshVertex), plain(distantFragment), DISTANT_UNIFORMS);
+    // The GPU heightfield needs float render targets (the HDR path) and
+    // filterable float textures; environment.js bakes it and attaches it here.
+    this.terrain = null;
+    this.terrainSupported = options.terrain !== false && Boolean(this.atmosphere) &&
+      Boolean(gl.getExtension('OES_texture_float_linear'));
     this.skyShader = program(gl, skyVertex, plain(skyFragment),
       ['forward', 'right', 'up', 'sun', 'field', 'fog', 'unjittered', 'previousSky', 'cloudMap', 'cloudControl',
         ...atmosphereUniforms]);
@@ -1298,6 +1335,19 @@ export class Renderer {
     gl.enable(gl.DEPTH_TEST);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     if (this.reflectionProbe?.available) this.reflectionProbe.bind();
+  }
+
+  attachTerrain(terrain) {
+    const { gl } = this;
+    const mapped = (source, defines = '#define TERRAIN_MAP') => source.replace('#version 300 es', '#version 300 es\n' + defines);
+    this.terrainShader = program(gl, this.variant(terrainVertex), mapped(this.variant(meshFragment)),
+      [...MESH_UNIFORMS, ...terrainUniforms]);
+    this.terrainDepth = program(gl, terrainDepthVertex, sunlightFragment, ['mvp', ...terrainUniforms]);
+    // The 128-pixel probe faces need neither close-up normals nor detail bumps.
+    this.terrainProbe = program(gl, this.plain(terrainVertex),
+      mapped(this.plain(distantFragment), '#define TERRAIN_MAP\n#define TERRAIN_COARSE'),
+      [...DISTANT_UNIFORMS, ...terrainUniforms]);
+    this.terrain = terrain;
   }
 
   attribute(attribute, components, stride, offset) {
@@ -1406,11 +1456,16 @@ export class Renderer {
     gl.uniform3f(uniforms.galleryPillar, spacing, pillarOffset, pillarWidth * 0.5);
   }
 
-  drawHorizonUniforms(uniforms, eye, sun) {
+  drawHorizonUniforms(uniforms, eye, sun, advance = true) {
     const { gl, mountainHeight, horizon, horizonTarget } = this;
     gl.uniform1f(uniforms.hasSkyline, mountainHeight ? 1 : 0);
     if (!mountainHeight) {
       gl.uniform1f(uniforms.mountainShade, 1);
+      return;
+    }
+    if (!advance) {
+      gl.uniform1fv(uniforms['skyline[0]'], horizon);
+      gl.uniform1f(uniforms.mountainShade, this.mountainShadeValue);
       return;
     }
     const moved = this.horizonPosition ? Math.hypot(...subtract(eye, this.horizonPosition)) : Infinity;
@@ -1435,7 +1490,8 @@ export class Renderer {
     const blend = angle - lower;
     const skyline = horizon[lower % horizon.length] * (1 - blend) + horizon[(lower + 1) % horizon.length] * blend;
     const visible = smooth(skyline - 0.021, skyline + 0.041, sun[1]);
-    gl.uniform1f(uniforms.mountainShade, 0.23 + visible * 0.77);
+    this.mountainShadeValue = 0.23 + visible * 0.77;
+    gl.uniform1f(uniforms.mountainShade, this.mountainShadeValue);
   }
 
   drawVehicleUniforms(uniforms, pose, fog) {
@@ -1490,6 +1546,15 @@ export class Renderer {
       gl.bindVertexArray(mesh.vao);
       gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
     }
+    if (this.terrain) {
+      // Same LOD as the eye's view so receivers match their own shadow casters.
+      gl.useProgram(this.terrainDepth.program);
+      gl.uniformMatrix4fv(this.terrainDepth.uniforms.mvp, false, light.matrix);
+      this.terrain.draw(this.terrainDepth.uniforms, camera.eye, 1, (c, half) =>
+        Math.abs(dot(light.right, c) - light.x) <= radius + axisExtent(light.right, half) &&
+        Math.abs(dot(light.up, c) - light.y) <= radius + axisExtent(light.up, half) &&
+        Math.abs(dot(light.forward, c) - light.depth) <= light.reach + axisExtent(light.forward, half));
+    }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     return light.matrix;
   }
@@ -1524,6 +1589,19 @@ export class Renderer {
       if (!mesh.count || entry.model || entry.transparent) continue;
       gl.bindVertexArray(mesh.vao);
       gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+    }
+    if (this.terrain) {
+      const u = this.terrainProbe.uniforms;
+      gl.useProgram(this.terrainProbe.program);
+      gl.uniformMatrix4fv(u.mvp, false, vp);
+      gl.uniformMatrix4fv(u.unjittered, false, vp);
+      gl.uniformMatrix4fv(u.previous, false, vp);
+      gl.uniform3fv(u.eye, center);
+      gl.uniform3fv(u.sun, sun);
+      gl.uniform2f(u.fog, fog, fogHeight);
+      gl.uniform2f(u.eyeAir, heightInMist, Math.exp(-heightInMist));
+      this.atmosphere.apply(u, center[1]);
+      this.terrain.draw(u, center, 0.3);
     }
     gl.depthFunc(gl.LEQUAL);
     gl.depthMask(false);
@@ -1581,43 +1659,47 @@ export class Renderer {
     if (this.probe) this.captureEnvironment(camera, drawables, sun, fog);
     if (this.clouds) this.clouds.render({ eye, sun, forward, right, up, tanWide, tanHalf, width, height }, this.atmosphere);
     if (lightMatrix || wetPass) gl.viewport(0, 0, width, height);
-    const meshUniforms = this.meshShader.uniforms;
-    gl.useProgram(this.meshShader.program);
-    if (this.probe) {
-      gl.uniform1i(meshUniforms.environmentMap, PROBE_UNIT);
-      gl.uniform1f(meshUniforms.probeReady, this.probe.ready ? 1 : 0);
-    }
-    gl.uniformMatrix4fv(meshUniforms.mvp, false, vpJittered);
-    gl.uniformMatrix4fv(meshUniforms.unjittered, false, vp);
-    this.atmosphere?.apply(meshUniforms, eye[1]);
-    if (post) {
-      gl.uniform1i(meshUniforms.occlusionMap, 4);
-      gl.uniform2f(meshUniforms.screenTexel, 1 / width, 1 / height);
-    }
-    gl.uniform3fv(meshUniforms.eye, eye);
-    gl.uniform3fv(meshUniforms.sun, sun);
     const fogHeight = camera.fogCeiling ?? FOG_CEILING;
     const heightInMist = clamp((eye[1] - fogHeight) * 0.034, 0, 11);
-    gl.uniform2f(meshUniforms.fog, fog, fogHeight);
-    gl.uniform2f(meshUniforms.eyeAir, heightInMist, Math.exp(-heightInMist));
-    if (this.materialDetail) {
-      gl.uniform1i(meshUniforms.materialDetail, 2);
-      gl.uniform2f(meshUniforms.detailControl,
-        camera.materialDetail === false ? 0 : 1, camera.inspection ? 54 : 26);
-    }
-    if (this.reflectionProbe?.available) {
-      gl.uniform1i(meshUniforms.wetMirror, 1);
-      gl.uniform3f(meshUniforms.wetProbe, 1 / width, 1 / height, wetPass ? 1 : 0);
-    }
-    if (this.shadowMap) {
-      gl.bindTexture(gl.TEXTURE_2D, this.shadowMap.tex);
-      gl.uniform1i(meshUniforms.sunlightMap, 0);
-      gl.uniform1f(meshUniforms.castShadows, lightMatrix ? 1 : 0);
-      gl.uniformMatrix4fv(meshUniforms.lightMvp, false, lightMatrix ?? IDENTITY);
-    }
-    this.drawGalleryUniforms(meshUniforms);
-    this.drawHorizonUniforms(meshUniforms, eye, sun);
-    this.drawVehicleUniforms(meshUniforms, camera.vehicle, fog);
+    // Shared by the mesh program and the terrain program (same fragment shader).
+    const sceneUniforms = (meshUniforms, advance) => {
+      if (this.probe) {
+        gl.uniform1i(meshUniforms.environmentMap, PROBE_UNIT);
+        gl.uniform1f(meshUniforms.probeReady, this.probe.ready ? 1 : 0);
+      }
+      gl.uniformMatrix4fv(meshUniforms.mvp, false, vpJittered);
+      gl.uniformMatrix4fv(meshUniforms.unjittered, false, vp);
+      this.atmosphere?.apply(meshUniforms, eye[1]);
+      if (post) {
+        gl.uniform1i(meshUniforms.occlusionMap, 4);
+        gl.uniform2f(meshUniforms.screenTexel, 1 / width, 1 / height);
+      }
+      gl.uniform3fv(meshUniforms.eye, eye);
+      gl.uniform3fv(meshUniforms.sun, sun);
+      gl.uniform2f(meshUniforms.fog, fog, fogHeight);
+      gl.uniform2f(meshUniforms.eyeAir, heightInMist, Math.exp(-heightInMist));
+      if (this.materialDetail) {
+        gl.uniform1i(meshUniforms.materialDetail, 2);
+        gl.uniform2f(meshUniforms.detailControl,
+          camera.materialDetail === false ? 0 : 1, camera.inspection ? 54 : 26);
+      }
+      if (this.reflectionProbe?.available) {
+        gl.uniform1i(meshUniforms.wetMirror, 1);
+        gl.uniform3f(meshUniforms.wetProbe, 1 / width, 1 / height, wetPass ? 1 : 0);
+      }
+      if (this.shadowMap) {
+        gl.bindTexture(gl.TEXTURE_2D, this.shadowMap.tex);
+        gl.uniform1i(meshUniforms.sunlightMap, 0);
+        gl.uniform1f(meshUniforms.castShadows, lightMatrix ? 1 : 0);
+        gl.uniformMatrix4fv(meshUniforms.lightMvp, false, lightMatrix ?? IDENTITY);
+      }
+      this.drawGalleryUniforms(meshUniforms);
+      this.drawHorizonUniforms(meshUniforms, eye, sun, advance);
+      this.drawVehicleUniforms(meshUniforms, camera.vehicle, fog);
+    };
+    const meshUniforms = this.meshShader.uniforms;
+    gl.useProgram(this.meshShader.program);
+    sceneUniforms(meshUniforms, true);
     this.transparent.length = 0;
     this.opaque.length = 0;
     this.distant.length = 0;
@@ -1629,6 +1711,13 @@ export class Renderer {
       forward.map((axis, i) => axis * tanHalf + up[i]),
       forward.map((axis, i) => axis * tanHalf - up[i]),
     ];
+    const visible = (center, half) => {
+      const relative = subtract(center, eye);
+      const depth = dot(relative, forward);
+      const extent = axisExtent(forward, half);
+      if (depth + extent < near || depth - extent > far) return false;
+      return !planes.some(plane => dot(relative, plane) < -axisExtent(plane, half));
+    };
     let lastModel, lastLight, lastPrevious;
     const draw = (mesh, model, light, previous) => {
       if (model !== lastModel) {
@@ -1709,6 +1798,11 @@ export class Renderer {
         gl.bindVertexArray(entry.mesh.vao);
         gl.drawArrays(gl.TRIANGLES, 0, entry.mesh.count);
       }
+      if (this.terrain) {
+        gl.useProgram(this.terrainDepth.program);
+        gl.uniformMatrix4fv(this.terrainDepth.uniforms.mvp, false, vpJittered);
+        this.terrain.draw(this.terrainDepth.uniforms, eye, 1, visible);
+      }
       post.occlusion([tanWide, tanHalf, near, far]);
       post.sceneOutputs(true);
       gl.depthFunc(gl.LEQUAL);
@@ -1720,6 +1814,14 @@ export class Renderer {
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     }
     for (const entry of this.opaque) draw(entry.mesh, entry.model, entry.light, entry.previous);
+    if (this.terrain) {
+      const u = this.terrainShader.uniforms;
+      gl.useProgram(this.terrainShader.program);
+      sceneUniforms(u, false);
+      gl.uniformMatrix4fv(u.previous, false, previousVP);
+      gl.uniform1f(u.exposure, 1);
+      this.terrain.draw(u, eye, 1, visible);
+    }
 
     if (this.distant.length) {
       gl.useProgram(this.distantShader.program);

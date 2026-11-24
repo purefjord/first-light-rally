@@ -1,7 +1,7 @@
 import { RallyAudio } from './audio.js';
 import { Cameras, listener, wetMirrorPlane } from './cameras.js';
 import { createCar as createModel } from './car.js';
-import { COURSE_LENGTH, SECTOR_NAMES, SECTORS, contact, smooth as smoothStep } from './course.js';
+import { COURSE_LENGTH, SECTOR_NAMES, SECTORS, contact, roadPoint, sample, smooth as smoothStep } from './course.js';
 import { buildEnvironment } from './environment.js';
 import { FrameBudget } from './frame-budget.js';
 import { ControllerRumble } from './haptics.js';
@@ -898,6 +898,22 @@ function initialize() {
       post: settings => (renderer.post ? Object.assign(renderer.post.settings, settings ?? {}) : null),
       atmosphere: (name, x, y) => renderer.atmosphere?.probe(name, x, y) ?? null,
       clouds: settings => (renderer.clouds ? Object.assign(renderer.clouds, settings ?? {}) && { coverage: renderer.clouds.coverage, density: renderer.clouds.density } : null),
+      // Baked terrain: bake time and how far the ground stays below the
+      // carriageway (negative clearance would poke through the asphalt).
+      terrain: () => {
+        const terrain = renderer.terrain;
+        if (!terrain) return null;
+        let worst = { clearance: Infinity };
+        for (let s = 0; s <= COURSE_LENGTH; s += 0.5) {
+          const p = sample(s);
+          for (let offset = -4.5; offset <= 4.5; offset += 0.5) {
+            const [x, y, z] = roadPoint(p, offset);
+            const clearance = y - terrain.heightAt(x, z);
+            if (clearance < worst.clearance) worst = { clearance, s, offset };
+          }
+        }
+        return { bakeMilliseconds: terrain.bakeMilliseconds, timing: terrain.timing, worst };
+      },
       startCapture, stopCapture
     });
   }
