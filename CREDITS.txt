@@ -1,0 +1,11 @@
+FIRST LIGHT RALLY
+Blackglass Pass / Varden S4 Turbo
+
+Original code, procedural designs, and game content developed with AI.
+The runtime ships no media assets or third-party libraries. JavaScript
+and GLSL generate the geometry, microtexture fields, lighting, and sound
+locally. User interface fonts are supplied by the operating system.
+
+The project uses standard browser APIs and Node.js for its build scripts.
+Forza was a design benchmark. See RENDERING.md and DRIVING.md in the
+source for the published techniques that informed the implementation.

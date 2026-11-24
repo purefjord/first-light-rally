@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111b24">
+  <meta name="description" content="First Light Rally, a solo time trial down Blackglass Pass.">
+  <title>First Light Rally</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <main id="game" aria-label="First Light Rally">
+    <canvas id="world" aria-label="Blackglass Pass racing view"></canvas>
+    <div id="vignette" aria-hidden="true"></div>
+    <section id="gate" class="gate">
+      <div class="gate-top">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="event-label">ALPINE TIME TRIAL</span>
+        <button id="gate-audio" class="text-button toggle-audio" type="button" aria-pressed="true">SOUND ON</button>
+        <button id="gate-settings" class="text-button" type="button">SETTINGS</button>
+      </div>
+      <div class="gate-content">
+        <h1>FIRST LIGHT<span>RALLY</span></h1>
+        <div class="stage-name"><span></span>BLACKGLASS PASS</div>
+        <div class="stage-details">
+          <canvas id="stage-profile" width="136" height="42" aria-label="Stage elevation profile"></canvas>
+          <div><strong>3.00 KM</strong><span>STAGE LENGTH</span></div>
+          <div><strong>208 M</strong><span>VERTICAL DROP</span></div>
+        </div>
+        <div class="gate-actions">
+          <button id="start" class="primary" type="button">START STAGE <kbd aria-hidden="true">↵</kbd></button>
+          <button id="inspect-car" class="secondary" type="button" aria-keyshortcuts="I">INSPECT CAR</button>
+          <div id="gate-best" class="gate-best"></div>
+        </div>
+        <div class="gate-controls" aria-label="Controls">
+          <div><kbd>W</kbd><kbd>↑</kbd><span>Throttle</span></div>
+          <div><kbd>S</kbd><kbd>↓</kbd><span>Brake / reverse</span></div>
+          <div><kbd>A</kbd><kbd>D</kbd><span>Steer</span></div>
+          <div><kbd>C</kbd><span>View</span></div>
+          <div><kbd>R</kbd><span>Retry</span></div>
+          <div><kbd>⌫</kbd><span>Recover</span></div>
+          <div class="pad-label">Gamepad · stick to steer · RT / LT · A to start</div>
+        </div>
+      </div>
+      <div class="gate-car"><strong>VARDEN S4</strong><span>TURBO · ALL-WHEEL DRIVE</span></div>
+    </section>
+
+    <section id="inspection" class="inspection" hidden aria-labelledby="inspection-title">
+      <div class="inspection-heading">
+        <button class="secondary" id="inspect-back" type="button">BACK</button>
+        <h2 id="inspection-title">VARDEN S4 TURBO</h2>
+      </div>
+      <button id="inspect-drive" class="primary" type="button">START STAGE</button>
+      <div class="inspection-controls">
+        <nav class="inspection-views" aria-label="Inspection view">
+          <button id="inspect-exterior" class="secondary" type="button" aria-pressed="true">EXTERIOR</button>
+          <button id="inspect-wheel" class="secondary" type="button" aria-pressed="false">WHEEL CONTACT</button>
+          <button id="inspect-cockpit" class="secondary" type="button" aria-pressed="false">COCKPIT</button>
+        </nav>
+        <div id="inspection-corners" class="inspection-corners" hidden>
+          <div class="inspection-wheels" aria-label="Wheel">
+            <button id="inspect-wheel-fl" type="button" aria-label="Front left" aria-pressed="true">FL</button>
+            <button id="inspect-wheel-fr" type="button" aria-label="Front right" aria-pressed="false">FR</button>
+            <button id="inspect-wheel-rl" type="button" aria-label="Rear left" aria-pressed="false">RL</button>
+            <button id="inspect-wheel-rr" type="button" aria-label="Rear right" aria-pressed="false">RR</button>
+          </div>
+          <span id="inspection-load"></span>
+          <span id="inspection-travel"></span>
+        </div>
+        <div class="inspection-help">Drag or use arrow keys to look · Scroll or use + / − to zoom</div>
+      </div>
+    </section>
+
+    <section id="hud" class="hud" hidden aria-label="Stage instruments">
+      <div class="race-clock">
+        <div id="sector-name" class="eyebrow">THE RIDGE</div>
+        <div id="clock">0:00.000</div>
+        <div id="hud-best" class="subtle"></div>
+      </div>
+      <div class="progress-panel">
+        <div class="progress-header"><span>BLACKGLASS PASS</span><span id="distance">3.00 KM</span></div>
+        <div class="progress-rail" role="progressbar" aria-label="Stage progress" aria-valuemin="0" aria-valuemax="3000" aria-valuenow="0">
+          <span id="progress"></span><i id="split-one"></i><i id="split-two"></i>
+        </div>
+        <div id="split-display" aria-live="polite"><span id="split-time"></span><strong id="split-delta"></strong></div>
+      </div>
+      <button class="icon-button" id="pause" type="button" aria-label="Pause">Ⅱ</button>
+      <div class="road-cue" id="road-cue" hidden>
+        <div id="pace-symbol" aria-hidden="true"></div>
+        <div><strong id="pace-title"></strong><span id="pace-detail"></span></div>
+        <span id="pace-distance"></span>
+      </div>
+      <div class="instruments" id="instruments">
+        <div class="speed-display"><strong id="speed">0</strong><span class="unit">KM/H</span></div>
+        <div class="gear-display" aria-label="Current gear"><span>GEAR</span><strong id="gear">1</strong></div>
+        <div class="tachometer"><span id="tach"></span></div>
+        <div class="rpm-scale" aria-hidden="true"><span>1</span><span>3</span><span>5</span><span>7</span><span>×1000</span></div>
+      </div>
+      <div class="live-controls">C VIEW <b>·</b> R RETRY <b>·</b> F FULLSCREEN</div>
+      <div id="attempt-status" class="attempt-status" aria-live="polite"></div>
+      <div id="countdown" aria-live="assertive" hidden></div>
+    </section>
+
+    <section id="paused" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="pause-title">
+      <div class="panel">
+        <div class="eyebrow">BLACKGLASS PASS</div>
+        <h2 id="pause-title">Paused</h2>
+        <div class="actions">
+          <button class="primary" id="resume" type="button">RESUME</button>
+          <button class="secondary" id="pause-retry" type="button">RETRY</button>
+          <button class="secondary toggle-audio" id="pause-audio" type="button" aria-pressed="true">SOUND ON</button>
+          <button class="secondary" id="pause-settings" type="button">SETTINGS</button>
+          <button class="secondary" id="menu" type="button">START GATE</button>
+        </div>
+        <p class="subtle">Esc resumes · C changes view · Backspace recovers</p>
+      </div>
+    </section>
+
+    <section id="settings" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <div class="panel">
+        <h2 id="settings-title">Settings</h2>
+        <div class="settings-fields">
+          <label for="quality">Render scale</label>
+          <select id="quality">
+            <option value="adaptive">Adaptive · frame budget</option>
+            <option value="high">High · 100%</option>
+            <option value="balanced">Balanced · 82%</option>
+            <option value="performance">Performance · 67%</option>
+          </select>
+          <label for="volume">Volume</label>
+          <div class="volume-field"><input id="volume" type="range" min="0" max="100" value="100"><output id="volume-value" for="volume">100%</output></div>
+          <label for="notes">Visual pace notes</label>
+          <input id="notes" type="checkbox" checked>
+          <label for="motion">Reduced camera motion</label>
+          <input id="motion" type="checkbox">
+          <label for="haptics">Gamepad vibration</label>
+          <input id="haptics" type="checkbox" checked>
+        </div>
+        <div class="actions">
+          <button class="primary" id="settings-done" type="button">DONE</button>
+          <button class="secondary" id="fullscreen" type="button">FULLSCREEN</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="finish" class="modal results" hidden aria-labelledby="finish-title">
+      <div class="panel">
+        <div class="eyebrow" id="finish-tag">BLACKGLASS PASS</div>
+        <h2 id="finish-title">Stage complete</h2>
+        <div id="finish-time" class="finish-time"></div>
+        <div id="finish-splits" class="finish-splits"></div>
+        <p id="finish-note" class="subtle"></p>
+        <div class="actions">
+          <button class="primary" id="retry" type="button">RETRY</button>
+          <button class="secondary" id="watch" type="button"><span aria-hidden="true">▶</span> WATCH REPLAY</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="replay" class="replay" hidden aria-label="Replay controls">
+      <div class="replay-heading"><i></i><strong>REPLAY</strong><span id="replay-shot">BLACKGLASS PASS</span></div>
+      <div class="replay-actions">
+        <button class="secondary" id="replay-telemetry-toggle" type="button" aria-controls="replay-telemetry" aria-pressed="false" aria-keyshortcuts="T">TELEMETRY</button>
+        <button class="secondary" id="replay-exit" type="button">RESULTS</button>
+      </div>
+      <aside id="replay-telemetry" class="replay-telemetry" hidden aria-label="Wheel telemetry">
+        <div class="telemetry-header"><strong>WHEEL LOAD</strong><span>% NOMINAL</span></div>
+        <div id="telemetry-wheels" class="telemetry-wheels"></div>
+      </aside>
+      <div class="replay-console">
+        <nav id="replay-chapters" class="replay-chapters" aria-label="Replay chapters"></nav>
+        <div class="replay-player">
+          <button class="icon-button" id="replay-pause" type="button" aria-label="Pause replay">Ⅱ</button>
+          <input id="replay-seek" type="range" min="0" max="1" step="0.02" value="0" aria-label="Replay timeline">
+          <span id="replay-time"></span>
+          <button class="text-button" id="replay-camera" type="button" aria-label="Change replay camera">DIRECTOR</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="fatal" class="modal" hidden aria-live="assertive">
+      <div class="panel"><h2>First Light Rally</h2><p id="fatal-message"></p></div>
+    </section>
+  </main>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,1545 @@
+import { ReflectionProbe } from './reflections.js';
+import { GALLERY, smooth } from './course.js';
+import { DETAIL_METRES, DETAIL_PAD, DETAIL_SIZE, DETAIL_WIDTH, createMaterialDetail } from './material-detail.js';
+import { carGeometryVertex } from './car-geometry.js';
+
+// The world uses metres, +Y up and +Z forward. Material IDs are shared by the
+// stage and car builders so geometry can stay independent of the renderer.
+export const MAT = Object.freeze({
+  DIFFUSE: 0, ROAD: 1, WET: 2, SNOW: 3, ROCK: 4, METAL: 5, GLASS: 6,
+  EMISSIVE: 7, RUBBER: 8, TREE: 9, CONCRETE: 10, DECAL: 11, PAINT: 12,
+  SHADOW: 13, TERRAIN: 14, MIRROR: 15, LENS: 16, LEATHER: 17, TIRE: 18
+});
+
+const STRIDE = 11;
+const PARTICLE_STRIDE = 10;
+const FOG_CEILING = -10000;
+const SUN = [0.61, 0.22, 0.76];
+const SHADOW_SIZE = 1024;
+const SHADOW_RADIUS = 54;
+const HORIZON_SAMPLES = 24;
+const HORIZON_STEPS = [48, 78, 120, 180, 260, 365, 505, 690, 920, 1240, 1660, 2180, 2860, 3600];
+const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+const UP = [0, 1, 0];
+const EMPTY = [];
+const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
+
+export function vehicleLampLevel(pose, fog = 0) {
+  if (!pose) return 0;
+  const distance = pose.s ?? -1;
+  const shaded = smooth(GALLERY.start - 13, GALLERY.start + 7, distance) *
+    (1 - smooth(GALLERY.end - 3, GALLERY.end + 22, distance));
+  const mist = smooth(1780, 2120, distance) * (1 - smooth(2290, 2545, distance));
+  return Math.max(shaded, 0.61 * Math.max(mist, fog));
+}
+
+function subtract(a, b) {
+  return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+}
+
+function cross(a, b) {
+  return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+}
+
+function dot(a, b) {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+function unit(a) {
+  const length = Math.hypot(a[0], a[1], a[2]) || 1;
+  return [a[0] / length, a[1] / length, a[2] / length];
+}
+
+function rgba(color) {
+  if (typeof color === 'number' || typeof color === 'string') {
+    const packed = typeof color === 'number' ? color : Number.parseInt(color.slice(1), 16);
+    return [(packed >> 16) / 255, ((packed >> 8) & 255) / 255, (packed & 255) / 255, 1];
+  }
+  return color;
+}
+
+function writeVertex(target, point, normal, color, material) {
+  target.push(
+    point[0], point[1], point[2], normal[0], normal[1], normal[2],
+    color[0], color[1], color[2], color[3] ?? 1, material
+  );
+}
+
+export class MeshBuilder {
+  vertices = [];
+
+  triangle(a, b, c, color, material = MAT.DIFFUSE, normals) {
+    const normal = normals ?? unit(cross(subtract(b, a), subtract(c, a)));
+    const vertexNormals = typeof normal[0] === 'number' ? [normal, normal, normal] : normal;
+    const colors = Array.isArray(color?.[0]) ? color : [color, color, color];
+    writeVertex(this.vertices, a, vertexNormals[0], rgba(colors[0]), material);
+    writeVertex(this.vertices, b, vertexNormals[1], rgba(colors[1]), material);
+    writeVertex(this.vertices, c, vertexNormals[2], rgba(colors[2]), material);
+    return this;
+  }
+
+  quad(a, b, c, d, color, material = MAT.DIFFUSE, normals) {
+    const perNormal = normals && typeof normals[0] !== 'number';
+    const perColor = Array.isArray(color?.[0]);
+    this.triangle(a, b, c, perColor ? [color[0], color[1], color[2]] : color, material,
+      perNormal ? [normals[0], normals[1], normals[2]] : normals);
+    this.triangle(a, c, d, perColor ? [color[0], color[2], color[3]] : color, material,
+      perNormal ? [normals[0], normals[2], normals[3]] : normals);
+    return this;
+  }
+
+  box(center, size, color, material = MAT.DIFFUSE) {
+    const [x, y, z] = center;
+    const [hx, hy, hz] = size.map(value => value / 2);
+    const a = [x - hx, y - hy, z - hz], b = [x + hx, y - hy, z - hz];
+    const c = [x + hx, y + hy, z - hz], d = [x - hx, y + hy, z - hz];
+    const e = [x - hx, y - hy, z + hz], f = [x + hx, y - hy, z + hz];
+    const g = [x + hx, y + hy, z + hz], h = [x - hx, y + hy, z + hz];
+    this.quad(b, a, d, c, color, material);
+    this.quad(e, f, g, h, color, material);
+    this.quad(a, e, h, d, color, material);
+    this.quad(f, b, c, g, color, material);
+    this.quad(d, h, g, c, color, material);
+    this.quad(a, b, f, e, color, material);
+    return this;
+  }
+
+  build() {
+    return new Float32Array(this.vertices);
+  }
+}
+
+// Positive yaw aims the nose to the right. Positive pitch raises the nose.
+// Positive roll lowers the right side.
+export function modelMatrix(position, yaw = 0, pitch = 0, roll = 0, scale = 1) {
+  const cy = Math.cos(yaw), sy = Math.sin(yaw);
+  const cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const cr = Math.cos(roll), sr = Math.sin(roll);
+  const [sx, syScale, sz] = typeof scale === 'number' ? [scale, scale, scale] : scale;
+  return new Float32Array([
+    (cy * cr + sy * sp * sr) * sx, -cp * sr * sx, (-sy * cr + cy * sp * sr) * sx, 0,
+    (cy * sr - sy * sp * cr) * syScale, cp * cr * syScale, (-sy * sr - cy * sp * cr) * syScale, 0,
+    sy * cp * sz, sp * sz, cy * cp * sz, 0,
+    position[0], position[1], position[2], 1
+  ]);
+}
+
+export function multiplyMatrices(a, b) {
+  const matrix = new Float32Array(16);
+  for (let column = 0; column < 16; column += 4) {
+    for (let row = 0; row < 4; row += 1) {
+      matrix[column + row] = a[row] * b[column] + a[row + 4] * b[column + 1]
+        + a[row + 8] * b[column + 2] + a[row + 12] * b[column + 3];
+    }
+  }
+  return matrix;
+}
+
+function viewProjection(eye, right, up, forward, tanHalf, aspect, near, far) {
+  const view = new Float32Array([
+    right[0], up[0], forward[0], 0,
+    right[1], up[1], forward[1], 0,
+    right[2], up[2], forward[2], 0,
+    -dot(right, eye), -dot(up, eye), -dot(forward, eye), 1
+  ]);
+  const projection = new Float32Array([
+    1 / (tanHalf * aspect), 0, 0, 0,
+    0, 1 / tanHalf, 0, 0,
+    0, 0, (far + near) / (far - near), 1,
+    0, 0, -2 * far * near / (far - near), 0
+  ]);
+  return multiplyMatrices(projection, view);
+}
+
+function sunlightProjection(center, sun, radius) {
+  const forward = sun.map(value => -value);
+  const right = unit(cross(UP, forward));
+  const up = cross(forward, right);
+  const texel = radius * 2 / SHADOW_SIZE;
+  const x = Math.round(dot(right, center) / texel) * texel;
+  const y = Math.round(dot(up, center) / texel) * texel;
+  const depth = dot(forward, center);
+  const reach = 89;
+  return { right, up, forward, x, y, depth, reach, matrix: new Float32Array([
+    right[0] / radius, up[0] / radius, forward[0] / reach, 0,
+    right[1] / radius, up[1] / radius, forward[1] / reach, 0,
+    right[2] / radius, up[2] / radius, forward[2] / reach, 0,
+    -x / radius, -y / radius, -depth / reach, 1
+  ]) };
+}
+
+function shader(gl, type, source) {
+  const result = gl.createShader(type);
+  gl.shaderSource(result, source);
+  gl.compileShader(result);
+  if (!gl.getShaderParameter(result, gl.COMPILE_STATUS)) {
+    throw new Error(gl.getShaderInfoLog(result));
+  }
+  return result;
+}
+
+function program(gl, vertexSource, fragmentSource, uniforms, feedback) {
+  const result = gl.createProgram();
+  const vertex = shader(gl, gl.VERTEX_SHADER, vertexSource);
+  const fragment = shader(gl, gl.FRAGMENT_SHADER, fragmentSource);
+  gl.attachShader(result, vertex);
+  gl.attachShader(result, fragment);
+  if (feedback) gl.transformFeedbackVaryings(result, feedback, gl.INTERLEAVED_ATTRIBS);
+  gl.linkProgram(result);
+  gl.deleteShader(vertex);
+  gl.deleteShader(fragment);
+  if (!gl.getProgramParameter(result, gl.LINK_STATUS)) {
+    throw new Error(gl.getProgramInfoLog(result));
+  }
+  return { program: result, uniforms: Object.fromEntries(uniforms.map(name => [name, gl.getUniformLocation(result, name)])) };
+}
+
+const sunlightVertex = `#version 300 es
+layout(location=0) in vec3 position;
+uniform mat4 lightMvp;
+uniform mat4 model;
+void main() {
+  gl_Position = lightMvp * model * vec4(position, 1.0);
+}
+`;
+
+const sunlightFragment = `#version 300 es
+precision mediump float;
+void main() {}
+`;
+
+function createCarGenerator(gl) {
+  const shader = program(gl, carGeometryVertex, sunlightFragment, ['geometryCommands'],
+    ['generatedPosition', 'generatedNormal', 'generatedColor', 'generatedMaterial']);
+  const vao = gl.createVertexArray();
+  const dispatch = gl.createBuffer();
+  gl.bindVertexArray(vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, dispatch);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribIPointer(0, 2, gl.UNSIGNED_INT, 0, 0);
+  gl.bindVertexArray(null);
+  gl.activeTexture(gl.TEXTURE3);
+  const commands = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, commands);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.activeTexture(gl.TEXTURE0);
+  return { shader, vao, dispatch, commands, feedback: gl.createTransformFeedback() };
+}
+
+function createSunlightMap(gl) {
+  const tex = gl.createTexture();
+  const buffer = gl.createFramebuffer();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, SHADOW_SIZE, SHADOW_SIZE,
+    0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, buffer);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, tex, 0);
+  gl.drawBuffers([gl.NONE]);
+  gl.readBuffer(gl.NONE);
+  const complete = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.bindTexture(gl.TEXTURE_2D, null);
+  if (!complete) {
+    gl.deleteFramebuffer(buffer);
+    gl.deleteTexture(tex);
+    return null;
+  }
+  return { tex, buffer, shader: program(gl, sunlightVertex, sunlightFragment, ['lightMvp', 'model']) };
+}
+
+const atmosphere = `
+vec3 airColor(vec3 ray, vec3 sun, float fog) {
+  float scatteringAngle = clamp(dot(ray, sun), -1.0, 1.0);
+  float rayleigh = 0.64 + 0.36 * scatteringAngle * scatteringAngle;
+  float forward = max(0.0, scatteringAngle);
+  float mie = forward * forward;
+  mie *= mie * forward;
+  vec3 molecular = vec3(0.30, 0.47, 0.64) * rayleigh;
+  vec3 aerosol = vec3(0.67, 0.42, 0.22) * mie;
+  vec3 mountainAir = molecular + aerosol;
+  return mix(mountainAir, vec3(0.50, 0.58, 0.64) + vec3(.18, .105, .041) * mie, fog * 0.84);
+}
+vec3 openSkyLight(vec3 n, vec3 sun, float mist) {
+  float skyView = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
+  float dawnHemisphere = 0.5 + 0.5 * dot(n.xz, sun.xz);
+  vec3 sky = mix(vec3(0.44, 0.62, 0.88), vec3(0.66, 0.72, 0.83), dawnHemisphere);
+  sky = mix(sky, vec3(0.51, 0.57, 0.64), mist * 0.72);
+  vec3 ground = vec3(0.27, 0.30, 0.37);
+  return mix(ground, sky, skyView);
+}
+vec3 directSunlight() {
+  return vec3(1.39, 1.02, 0.63);
+}
+vec3 aerialPerspective(vec3 radiance, vec3 world, vec3 view, float distanceToEye, vec2 fog, vec2 eyeAir) {
+  float opticalDepth = distanceToEye * 0.00024;
+  if (fog.x > 0.015) {
+    // The mist density falls exponentially above the valley ceiling. Integrate
+    // the density along the eye ray instead of placing fog on the endpoint.
+    float endpointHeight = clamp((world.y - fog.y) * 0.034, 0.0, 11.0);
+    float heightDelta = endpointHeight - eyeAir.x;
+    float endpointDensity = exp2(-1.442695 * endpointHeight);
+    float averageDensity = abs(heightDelta) > .022 ? (eyeAir.y - endpointDensity) / heightDelta
+      : (eyeAir.y + endpointDensity) * .5;
+    opticalDepth += distanceToEye * fog.x * (0.0086 * max(0.0, averageDensity) + 0.00035);
+  }
+  float transmission = exp2(-1.442695 * opticalDepth);
+  return mix(airColor(-view, sun, fog.x), radiance, transmission);
+}
+float hash21(vec2 p) {
+  p = fract(p * vec2(0.1031, 0.11369));
+  p += dot(p, p.yx + 33.33);
+  return fract((p.x + p.y) * p.x);
+}
+float noise21(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash21(i), hash21(i + vec2(1, 0)), f.x),
+    mix(hash21(i + vec2(0, 1)), hash21(i + vec2(1, 1)), f.x), f.y);
+}
+vec3 heightField(vec2 p) {
+  // The value and its analytical gradient share the same four lattice samples.
+  // Quintic interpolation keeps the gradient continuous at cell boundaries.
+  vec2 cell = floor(p), f = fract(p);
+  vec2 w = f * f * f * (10.0 + f * (-15.0 + 6.0 * f));
+  vec2 dw = 30.0 * f * f * (1.0 - f) * (1.0 - f);
+  float a = hash21(cell);
+  float b = hash21(cell + vec2(1, 0));
+  float c = hash21(cell + vec2(0, 1));
+  float d = hash21(cell + vec2(1, 1));
+  float lower = mix(a, b, w.x), upper = mix(c, d, w.x);
+  return vec3(mix(lower, upper, w.y), mix(b - a, d - c, w.y) * dw.x, (upper - lower) * dw.y);
+}
+float detailVisibility(vec2 p) {
+  vec2 span = fwidth(p);
+  return 1.0 - smoothstep(0.35, 1.35, max(span.x, span.y));
+}
+float fifth(float x) {
+  float x2 = x * x;
+  return x2 * x2 * x;
+}
+vec3 skyRamp(vec3 ray, vec3 sun, float fog) {
+  float elevation = pow(clamp(ray.y, 0.0, 1.0), 0.48);
+  vec3 color = mix(airColor(ray, sun, fog), vec3(0.115, 0.29, 0.48), elevation);
+  float scatter = max(dot(ray, sun), 0.0);
+  color += vec3(0.59, 0.27, 0.085) * pow(scatter, 36.0) * (1.0 - fog * 0.68);
+  return color;
+}
+vec2 skyCoordinates(vec3 ray) {
+  return ray.xz / max(0.15, ray.y + 0.32);
+}
+vec2 cloudCoordinates(vec2 projectedSky) {
+  return projectedSky * vec2(2.85, 1.62) + vec2(9.1, 5.27);
+}
+vec3 sphericalClouds(vec3 color, vec3 ray, vec3 sun, float detail) {
+  if (ray.y < -0.04) return color;
+  vec2 q = skyCoordinates(ray);
+  vec2 p = cloudCoordinates(q);
+  float wind = noise21(p * 0.47 + 3.0);
+  p += vec2(wind * 0.73, wind * -0.41);
+  float bulk = noise21(p) * 0.59 + noise21(p * 2.14 + 4.0) * 0.29
+    + noise21(p * 4.38 - 1.2) * 0.12;
+  if (detail > 0.5) {
+    bulk += (noise21(p * 8.6 + 3.0) - 0.50) * 0.092;
+    bulk += (noise21(p * 17.35) - 0.50) * 0.042;
+  }
+  float coverage = smoothstep(0.46, 0.64, bulk) * smoothstep(-0.05, 0.14, ray.y);
+  float depth = smoothstep(0.50, 0.70, bulk);
+  float light = pow(max(0.0, dot(ray, sun)), 6.0);
+  vec3 silver = mix(vec3(0.77, 0.88, 0.92), vec3(1.52, 1.03, 0.62), light);
+  vec3 low = mix(vec3(0.24, 0.36, 0.47), vec3(0.39, 0.39, 0.43), light);
+  vec3 cloud = mix(silver, low, depth);
+  float cirrus = smoothstep(0.57, 0.76, noise21(q * vec2(3.0, 11.0) - vec2(2.1, 6.5)))
+    * smoothstep(0.10, 0.6, ray.y);
+  return mix(mix(color, silver, cirrus * 0.19), cloud, coverage * 0.88);
+}
+vec3 toDisplay(vec3 color) {
+  // Display-light colors keep fine shadow contrast with a highlight shoulder
+  // that rolls into white rather than clipping individual RGB channels first.
+  color = max(color, vec3(0.0));
+  float peak = max(color.r, max(color.g, color.b));
+  float highlight = max(0.0, peak - 0.72);
+  color *= (0.72 + highlight / (1.0 + highlight * 2.9)) / max(0.72, peak);
+  return sqrt(color);
+}
+`;
+
+const meshVertex = `#version 300 es
+precision highp float;
+layout(location=0) in vec3 position;
+layout(location=1) in vec3 normal;
+layout(location=2) in vec4 color;
+layout(location=3) in float material;
+uniform mat4 mvp;
+uniform mat4 model;
+#ifdef USE_SHADOWS
+uniform mat4 lightMvp;
+out vec3 sunlightUV;
+#endif
+out vec3 world;
+out vec3 norm;
+out vec3 local;
+out vec4 tint;
+flat out int mat;
+void main() {
+  vec4 point = model * vec4(position, 1.0);
+  world = point.xyz;
+  local = position;
+  norm = mat3(model) * normal;
+  tint = color;
+  mat = int(material);
+  gl_Position = mvp * point;
+#ifdef USE_SHADOWS
+  sunlightUV = (lightMvp * point).xyz * 0.5 + 0.50;
+#endif
+}
+`;
+
+const materialFields = `
+struct SurfaceDetail {
+  vec4 field;
+  vec3 normal;
+  float weight;
+};
+
+#ifdef USE_MATERIAL_DETAIL
+uniform sampler2D materialDetail;
+uniform vec2 detailControl;
+
+SurfaceDetail nearMaterial(vec3 n, float distanceToEye) {
+  SurfaceDetail detail = SurfaceDetail(vec4(0.5, 0.5, 0.5, 0.78), n, 0.0);
+  if (detailControl.x < 0.015 || distanceToEye > detailControl.y * 1.23) return detail;
+
+  bool pavement = mat == 1 || mat == 2;
+  bool cement = mat == 10;
+  bool snow = mat == 3;
+  bool slate = mat == 4;
+  if (!(pavement || cement || snow || slate)) return detail;
+
+  float layer = pavement ? 0.0 : cement ? 1.0 : snow ? 2.0 : 3.0;
+  float tileSize = pavement ? ${DETAIL_METRES[0]} : cement ? ${DETAIL_METRES[1]}
+    : snow ? ${DETAIL_METRES[2]} : ${DETAIL_METRES[3]};
+  vec3 u = vec3(1.0, 0.0, 0.0), v = vec3(0.0, 0.0, 1.0);
+  if (cement) {
+    vec3 along = vec3(galleryAxis.x, 0.0, galleryAxis.y);
+    vec3 across = vec3(galleryAxis.z, 0.0, galleryAxis.w);
+    u = abs(dot(n, along)) > abs(dot(n, across)) ? across : along;
+    v = abs(n.y) > 0.68 ? across : vec3(0.0, 1.0, 0.0);
+    if (abs(dot(u, v)) > 0.8 || dot(u, u) < 0.02) u = vec3(1.0, 0.0, 0.0);
+  } else if (!pavement && abs(n.y) < 0.70) {
+    u = abs(n.x) > abs(n.z) ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+    v = vec3(0.0, 1.0, 0.0);
+  }
+
+  vec2 coordinate = vec2(dot(world, u), dot(world, v)) / tileSize;
+  vec2 dx = dFdx(coordinate), dy = dFdy(coordinate);
+  float pixelSpan = max(length(dx), length(dy));
+  float footprint = 1.0 - smoothstep(0.057, 0.18, pixelSpan);
+  float reach = distanceToEye / detailControl.y;
+  float weight = footprint * (1.0 - smoothstep(0.51, 1.0, reach)) * detailControl.x;
+  if (weight < 0.005) return detail;
+
+  vec2 stretch = vec2(${DETAIL_SIZE / DETAIL_WIDTH}, 1.0);
+  vec2 atlas = vec2(layer * 0.25 + ${DETAIL_PAD / DETAIL_WIDTH}, 0.0) +
+    vec2(fract(coordinate.x), coordinate.y) * stretch;
+  vec4 packedSample = textureGrad(materialDetail, atlas, dx * stretch, dy * stretch);
+  vec2 slope = packedSample.gb * 2.0 - 1.0;
+  vec3 gradient = u * slope.x + v * slope.y;
+  detail.normal = normalize(n - weight * (gradient - n * dot(n, gradient)) * (snow ? 0.37 : 0.52));
+  detail.field = packedSample;
+  detail.weight = weight;
+  return detail;
+}
+
+vec3 coatTexture(vec3 n, float distanceToEye, out float polish) {
+  polish = 0.0;
+  if (detailControl.x < 0.015) return n;
+  // Orange peel broadens the clear reflection locally instead of stippling the paint color.
+  vec2 coordinate = local.xz * 101.0 + local.y * vec2(39.0, 57.0);
+  float footprint = detailVisibility(coordinate);
+  float strength = footprint * (1.0 - smoothstep(2.8, 9.5, distanceToEye)) * detailControl.x;
+  if (strength < 0.002) return n;
+  vec3 grain = heightField(coordinate);
+  vec3 slope = vec3(grain.y, 0.49 * grain.x - 0.245, grain.z);
+  polish = strength * (grain.x - 0.5) * 0.023;
+  return normalize(n - (slope - n * dot(slope, n)) * strength * 0.021);
+}
+#endif
+`;
+
+const meshFragment = `#version 300 es
+precision highp float;
+in vec3 world;
+in vec3 norm;
+in vec3 local;
+in vec4 tint;
+flat in int mat;
+uniform vec3 eye;
+uniform vec3 sun;
+uniform vec2 fog;
+uniform vec2 eyeAir;
+uniform vec4 galleryOrigin;
+uniform vec4 galleryAxis;
+uniform vec4 galleryRoof;
+uniform vec3 galleryPillar;
+uniform vec4 headLamp;
+uniform vec4 rearLamp;
+uniform vec3 lampAxis;
+uniform vec3 lampRight;
+uniform float mountainShade;
+uniform float exposure;
+uniform float skyline[24];
+uniform float hasSkyline;
+#ifdef USE_WET_REFLECTION
+uniform sampler2D wetMirror;
+uniform vec3 wetProbe;
+#endif
+#ifdef USE_SHADOWS
+in vec3 sunlightUV;
+uniform highp sampler2DShadow sunlightMap;
+uniform float castShadows;
+#endif
+out vec4 pixel;
+${atmosphere}
+${materialFields}
+
+vec2 galleryLighting() {
+  vec3 delta = world - galleryOrigin.xyz;
+  float along = dot(delta.xz, galleryAxis.xy);
+  float side = dot(delta.xz, galleryAxis.zw);
+  float floorHeight = along * galleryRoof.y;
+  if (galleryOrigin.w < 1.0 || along < 0.0 || along > galleryOrigin.w ||
+      abs(side) > galleryRoof.x + 0.24 || delta.y > floorHeight + galleryRoof.z ||
+      delta.y < floorHeight - 1.5) return vec2(1.0, 0.0);
+  float inside = smoothstep(0.0, 7.0, min(along, galleryOrigin.w - along));
+  float sunSide = dot(sun.xz, galleryAxis.zw) * galleryRoof.w;
+  if (sunSide <= 0.04) return vec2(0.07, inside);
+  float sunAlong = dot(sun.xz, galleryAxis.xy);
+  float toOpenSide = max(0.0, galleryRoof.x - side * galleryRoof.w) / sunSide;
+  float exitAlong = along + toOpenSide * sunAlong;
+  float exitHeight = delta.y + sun.y * toOpenSide - exitAlong * galleryRoof.y;
+  if (exitAlong < 0.0 || exitAlong > galleryOrigin.w) return vec2(0.90, inside);
+  float pillar = abs(mod(exitAlong - galleryPillar.y + galleryPillar.x * 0.5, galleryPillar.x) -
+    galleryPillar.x * 0.5);
+  float roofLight = 1.0 - smoothstep(galleryRoof.z - 0.11, galleryRoof.z + 0.06, exitHeight);
+  float pillarLight = smoothstep(galleryPillar.z - 0.08, galleryPillar.z + 0.10, pillar);
+  return vec2(mix(0.06, 1.0, roofLight * pillarLight), inside);
+}
+
+float sunVisibility(float direct) {
+#ifdef USE_SHADOWS
+  if (castShadows < 0.5) return 1.0;
+  float border = max(abs(sunlightUV.x - 0.5), abs(sunlightUV.y - 0.5));
+  if (border < 0.495 && sunlightUV.z > 0.0 && sunlightUV.z < 0.998) {
+    // A low dawn sun gives shallow receivers a larger depth change per texel.
+    float slope = sqrt(max(0.0, 1.0 - direct * direct)) / max(0.086, direct);
+    float bias = 0.00015 + 0.00043 * slope;
+    vec3 samplePoint = vec3(sunlightUV.xy, sunlightUV.z - bias);
+    float lit = texture(sunlightMap, samplePoint);
+    // Bilinear PCF identifies a penumbra cheaply. Only those edge fragments
+    // need a wider filter to soften the transition between shadow texels.
+    if (lit > 0.025 && lit < 0.975) {
+      vec3 a = vec3(0.00108, 0.00048, 0.0);
+      vec3 b = vec3(-0.00048, 0.00108, 0.0);
+      float neighbors = texture(sunlightMap, samplePoint + a) + texture(sunlightMap, samplePoint - a) +
+        texture(sunlightMap, samplePoint + b) + texture(sunlightMap, samplePoint - b);
+      lit = 0.60 * lit + 0.10 * neighbors;
+    }
+    return mix(lit, 1.0, smoothstep(0.39, 0.494, border));
+  }
+#endif
+  return 1.0;
+}
+
+vec3 environmentReflection(vec3 ray, float blur) {
+  float crest = 0.15;
+  if (hasSkyline > 0.5) {
+    float angle = (atan(ray.x, ray.z) + 3.14159265) * (24.0 / 6.28318531);
+    int left = min(23, int(angle));
+    crest = mix(skyline[left], skyline[left == 23 ? 0 : left + 1], fract(angle));
+  }
+  float open = smoothstep(crest - blur, crest + blur, ray.y);
+  float snow = smoothstep(-0.36, 0.18, ray.y);
+  vec3 terrain = mix(vec3(0.071, 0.086, 0.095), vec3(0.32, 0.38, 0.41), snow * 0.79);
+  if (open < 0.002) return terrain;
+  // The first sky octave gives a deliberately low-pass reflection of the same cloud field.
+  vec2 p = cloudCoordinates(skyCoordinates(ray));
+  float cloud = noise21(p + vec2(0.35, -0.17));
+  float light = fifth(max(dot(ray, sun), 0.0));
+  vec3 brightCloud = mix(vec3(0.68, 0.80, 0.88), vec3(1.12, 0.80, 0.54), light);
+  vec3 sky = mix(skyRamp(ray, sun, fog.x), brightCloud,
+    smoothstep(0.42 - blur, 0.76 + blur, cloud) * 0.68);
+  return mix(terrain, sky, open);
+}
+
+vec3 carReflection(vec3 ray, float blur) {
+  vec3 distant = environmentReflection(ray, blur);
+  vec3 offset = world - galleryOrigin.xyz;
+  float along = dot(offset.xz, galleryAxis.xy);
+  if (galleryOrigin.w < 1.0 || along < -18.0 || along > galleryOrigin.w + 18.0) return distant;
+
+  // Trace the near surroundings in gallery coordinates, including its grade.
+  // Reflected roof bays and columns travel across the body as the car moves.
+  float side = dot(offset.xz, galleryAxis.zw) * galleryRoof.w;
+  float level = offset.y - along * galleryRoof.y;
+  if (abs(side) > galleryRoof.x + 1.1 || level > galleryRoof.z || level < -0.9) return distant;
+  float forward = dot(ray.xz, galleryAxis.xy);
+  float across = dot(ray.xz, galleryAxis.zw) * galleryRoof.w;
+  float rise = ray.y - forward * galleryRoof.y;
+  float reach = 44.0;
+  vec3 light = distant;
+  if (rise > 0.025) {
+    float distance = (galleryRoof.z - level) / rise;
+    float x = along + distance * forward;
+    float z = side + distance * across;
+    if (distance < reach && z > -galleryRoof.x - .15 && z < galleryRoof.x + .76) {
+      float edge = min(x, galleryOrigin.w - x);
+      float softness = clamp(distance * blur * .38, .09, 1.65);
+      float roof = smoothstep(-softness, softness, edge);
+      float bay = abs(mod(x - galleryPillar.y + .5 * galleryPillar.x, galleryPillar.x)
+        - .5 * galleryPillar.x);
+      float beam = 1.0 - smoothstep(.10, .30 + softness, bay);
+      vec3 concrete = mix(vec3(.153, .171, .164), vec3(.080, .094, .093), beam);
+      light = mix(distant, concrete, roof * (1.0 - smoothstep(30.0, 44.0, distance)) * .89);
+      if (edge > 0.0) reach = distance;
+    }
+  }
+  if (abs(across) > .045) {
+    float boundary = galleryRoof.x - (across > 0.0 ? .31 : -.15);
+    float distance = (sign(across) * boundary - side) / across;
+    float x = along + distance * forward;
+    float y = level + distance * rise;
+    if (distance > 0.0 && distance < reach && y > -.35 && y < galleryRoof.z + .13) {
+      float softness = clamp(distance * blur * .39, .07, 1.65);
+      float edge = smoothstep(-softness, softness, min(x, galleryOrigin.w - x));
+      float bay = abs(mod(x - galleryPillar.y + .5 * galleryPillar.x, galleryPillar.x)
+        - .5 * galleryPillar.x);
+      float column = 1.0 - smoothstep(max(.035, galleryPillar.z - softness), galleryPillar.z + softness, bay);
+      float strength = across > 0.0 ? column : 1.0;
+      vec3 concrete = across > 0.0 ? vec3(.204, .226, .215) : vec3(.111, .139, .134);
+      light = mix(light, concrete, edge * strength * (1.0 - smoothstep(30.0, 44.0, distance)) * .86);
+    }
+  }
+  return light;
+}
+
+float normalVariance(vec3 normal) {
+  // Isotropic slope-variance approximation to geometric specular filtering.
+  vec3 dx = dFdx(normal), dy = dFdy(normal);
+  return min(0.085, 0.62 * (dot(dx, dx) + dot(dy, dy)));
+}
+
+float filteredAlphaSquared(float roughness, float variance) {
+  float alpha = roughness * roughness;
+  return min(1.0, alpha * alpha + variance + 0.00016);
+}
+
+vec3 schlick(vec3 reflectance, float alignment) {
+  return mix(reflectance, vec3(1.0), fifth(1.0 - clamp(alignment, 0.0, 1.0)));
+}
+
+vec3 specularSun(vec3 n, vec3 v, float alphaSquared, vec3 reflectance) {
+  // Cook–Torrance, GGX and height-correlated Smith masking. The final shoulder
+  // approximates the finite solar disk at a fraction of the cost of extra samples.
+  float nv = max(dot(n, v), 0.001);
+  float nl = max(dot(n, sun), 0.0);
+  if (nl < 0.001) return vec3(0.0);
+  vec3 halfVector = normalize(v + sun + vec3(0.00001, 0.0, 0.0));
+  float nh = max(dot(n, halfVector), 0.0);
+  float distributionWidth = mix(1.0, alphaSquared, nh * nh);
+  float distribution = alphaSquared / (3.14159265 * distributionWidth * distributionWidth);
+  float gView = sqrt(mix(nv * nv, 1.0, alphaSquared));
+  float gSun = sqrt(mix(nl * nl, 1.0, alphaSquared));
+  float visible = 0.5 / max(0.001, nl * gView + nv * gSun);
+  vec3 energy = distribution * visible * nl * schlick(reflectance, dot(halfVector, v));
+  return energy / (1.0 + 0.45 * max(energy.r, max(energy.g, energy.b)));
+}
+
+vec3 vehicleLight(vec3 n) {
+  // Photometric approximation for paired period halogens. The horizontal
+  // cutoff prevents the low beams from spilling across the gallery ceiling.
+  vec3 radiance = vec3(0.0);
+  if (headLamp.w > 0.012) {
+    vec3 r = world - headLamp.xyz;
+    float along = dot(r, lampAxis);
+    if (along > 0.24 && along < 58.0) {
+      float lane = dot(r, lampRight);
+      float vertical = r.y - lampAxis.y * along;
+      float spread = 0.24 + along * 0.128;
+      float x = abs(abs(lane) - 0.63) / spread;
+      float edge = 1.0 - smoothstep(0.48, 1.85, x);
+      float cutoff = 1.0 - smoothstep(0.005 * along, 0.024 * along + 0.06, vertical);
+      float floor = smoothstep(-0.56 - 0.18 * along, -0.26 - 0.057 * along, vertical);
+      float range = 1.0 - smoothstep(39.0, 58.0, along);
+      float incidence = max(0.0, dot(n, -r)) * inversesqrt(max(0.25, dot(r, r)));
+      float energy = headLamp.w * 315.0 * edge * cutoff * floor * range * (incidence + 0.025);
+      radiance += vec3(1.0, 0.82, 0.58) * energy / (4.6 + dot(r, r));
+    }
+  }
+  if (rearLamp.w > 0.012) {
+    vec3 r = world - rearLamp.xyz;
+    float lengthSquared = dot(r, r);
+    if (lengthSquared < 30.0 && dot(r, lampAxis) < 0.10) {
+      float incidence = max(0.0, dot(n, -r)) * inversesqrt(max(0.18, lengthSquared));
+      float energy = rearLamp.w * 1.42 * (1.0 - smoothstep(3.0, 30.0, lengthSquared)) * incidence;
+      radiance += vec3(1.0, 0.073, 0.022) * energy / (1.55 + lengthSquared);
+    }
+  }
+  return radiance;
+}
+
+float filteredGrain(vec2 p, float cell) {
+  vec2 tile = p * cell;
+  float visibility = detailVisibility(tile);
+  if (visibility < 0.002) return 0.0;
+  return (hash21(floor(tile)) - 0.50) * visibility;
+}
+
+float asphaltAggregate(vec2 road) {
+  vec2 p = mat2(0.87, -0.49, 0.49, 0.87) * road * 34.0;
+  vec2 footprint = fwidth(p);
+  float width = max(footprint.x, footprint.y);
+  float visibility = 1.0 - smoothstep(0.26, 1.12, width);
+  if (visibility < 0.002) return 0.0;
+  float seed = hash21(floor(p));
+  vec2 chip = fract(p) - vec2(0.40, 0.40) - 0.20 * fract(seed * vec2(17.31, 29.53));
+  float outline = max(abs(chip.x), max(abs(chip.y), abs(chip.x + chip.y) * 0.68));
+  float radius = 0.19 + fract(seed * 23.71) * 0.13;
+  float edge = min(0.28, 0.024 + width * 0.42);
+  float body = 1.0 - smoothstep(radius - edge, radius + edge, outline);
+  float shoulder = 1.0 - smoothstep(radius + edge, radius + edge * 2.0, outline);
+  return visibility * ((0.045 + seed * 0.46) * body - shoulder * 0.11 - 0.045);
+}
+
+vec3 terrainSurface(vec3 n, out float textureTone, out float exposedRock) {
+  vec2 q = vec2(world.x * 0.057 + world.z * 0.038,
+    world.y * 0.087 + world.x * 0.021 - world.z * 0.013);
+  float crust = noise21(q * 0.67);
+  float fissure = noise21(q * vec2(1.62, 0.77) + crust * 2.4);
+  float fractured = smoothstep(0.18, 0.47, fissure);
+  exposedRock = 1.0 - smoothstep(0.29, 0.78, tint.r);
+  textureTone = 0.83 + crust * 0.21 + exposedRock * 0.35 * (fractured - 0.44);
+  vec2 strata = q * vec2(0.44, 3.1) + vec2(fissure, crust) * 1.4;
+  float visibility = detailVisibility(strata) * exposedRock;
+  if (visibility < 0.01) return n;
+  vec3 rock = heightField(strata);
+  textureTone += visibility * 0.29 * (rock.x - 0.5);
+  vec3 incline = rock.y * vec3(0.025, 0.0, 0.017) + rock.z * vec3(0.065, 0.270, -0.040);
+  return normalize(n - visibility * 0.58 * (incline - n * dot(n, incline)));
+}
+
+void main() {
+  if (mat == 13) {
+    pixel = vec4(tint.rgb, tint.a * exposure);
+    return;
+  }
+  vec3 toEye = eye - world;
+  float distanceToEye = length(toEye);
+  vec3 view = toEye / max(0.001, distanceToEye);
+  vec3 n = normalize(norm);
+  vec3 geometryNormal = n;
+  SurfaceDetail detail = SurfaceDetail(vec4(0.5, 0.5, 0.5, 0.78), n, 0.0);
+  float polish = 0.0;
+#ifdef USE_MATERIAL_DETAIL
+  if (mat == 12) n = coatTexture(n, distanceToEye, polish);
+  else {
+    detail = nearMaterial(n, distanceToEye);
+    n = detail.normal;
+  }
+#endif
+  float terrainTone = 1.0, exposedRock = 0.0;
+  if (mat == 14) n = terrainSurface(n, terrainTone, exposedRock);
+  float incidence = max(dot(n, view), 0.0);
+  float skylight = max(0.0, n.y);
+  float direct = max(0.0, dot(n, sun));
+  vec2 portal = galleryLighting();
+  float gallery = portal.x;
+  float receiver = max(0.0, dot(geometryNormal, sun));
+  float visibility = receiver > 0.03 ? sunVisibility(receiver) : 1.0;
+  float terrainSun = mix(mountainShade, 1.0, smoothstep(36.0, 175.0, distanceToEye));
+  float sunlit = min(gallery, mix(0.038, 1.0, visibility) * terrainSun);
+  float warmLight = (1.0 - fog.x * 0.84) * sunlit;
+  vec3 ambient = openSkyLight(n, sun, fog.x);
+  float aperture = galleryRoof.w * dot(n.xz, galleryAxis.zw);
+  vec3 room = mix(vec3(0.135, 0.175, 0.211), vec3(0.34, 0.45, 0.55),
+    clamp(0.27 + 0.44 * aperture + 0.29 * skylight, 0.0, 1.0));
+  ambient = mix(ambient, room, portal.y);
+  vec3 illumination = ambient + directSunlight() * direct * warmLight;
+  if ((headLamp.w > .012 || rearLamp.w > .012) &&
+      (mat == 1 || mat == 2 || mat == 3 || mat == 10 || mat == 11 || mat == 14)) {
+    illumination += vehicleLight(n);
+  }
+  vec3 base = tint.rgb * tint.rgb;
+  float fresnel = fifth(1.0 - incidence);
+  vec3 specular = vec3(0.0);
+  float alpha = tint.a;
+
+  if (mat == 1 || mat == 2) {
+    vec2 road = world.xz;
+    float aggregate = detail.weight > 0.99 ? 0.0 : asphaltAggregate(road) * (1.0 - detail.weight);
+    aggregate += (detail.field.r - 0.5) * detail.weight * 1.20;
+    // Broad repairs sit beneath small, window-filtered chips in the binder.
+    float seal = noise21(road * 0.39);
+    float broad = noise21(road * vec2(0.037, 0.053) + vec2(5.6, -1.8));
+    base *= 0.84 + 0.28 * broad + 0.13 * seal + 0.43 * aggregate;
+    if (mat == 2) {
+      vec2 relative = road - galleryOrigin.xz;
+      vec2 across = galleryAxis.zw * 1.28, along = galleryAxis.xy * 0.33;
+      vec2 runnel = vec2(dot(relative, across), dot(relative, along));
+      vec3 water = heightField(runnel);
+      float porosity = (detail.field.a - 0.81) * detail.weight;
+      float film = mix(0.28, 0.98, smoothstep(0.22, 0.76, water.x * 0.68 + seal * 0.32 + porosity * 0.22));
+      vec2 slope = (water.y * across + water.z * along) * detailVisibility(runnel) * (0.021 - 0.012 * film);
+      vec3 filmNormal = mix(n, geometryNormal, film * 0.84);
+      vec3 rippled = normalize(filmNormal - vec3(slope.x, 0.0, slope.y));
+      vec3 waterRay = reflect(-view, rippled);
+      // Water's IOR is about 1.33. Absorption darkens the asphalt seen under the film.
+      float f = schlick(vec3(0.020), dot(rippled, view)).r;
+      base *= mix(0.78, 0.53, film) * (1.0 - film * f * 0.72);
+      float roughness = clamp(mix(0.43, 0.14, film) + porosity * (0.26 - 0.15 * film), 0.12, 0.5);
+      float alphaSquared = filteredAlphaSquared(roughness, normalVariance(rippled));
+      vec3 reflectedLight = environmentReflection(waterRay, 0.035 + sqrt(alphaSquared) * 0.38);
+#ifdef USE_WET_REFLECTION
+      if (wetProbe.z > 0.5) {
+        vec2 uv = gl_FragCoord.xy * wetProbe.xy + slope * vec2(0.19, 0.10);
+        vec4 vehicle = texture(wetMirror, clamp(uv, vec2(0.001), vec2(0.999)));
+        float definition = smoothstep(0.31, 0.86, film);
+        reflectedLight = reflectedLight * (1.0 - vehicle.a * definition) + vehicle.rgb * definition;
+      }
+#endif
+      specular += reflectedLight * (0.018 + f * 0.82) * film * mix(0.57, 1.0, gallery);
+      vec3 glint = specularSun(rippled, view, alphaSquared, vec3(0.020));
+      specular += vec3(1.31, 0.86, 0.46) * glint * film * warmLight;
+    }
+  } else if (mat == 3 || mat == 4 || mat == 10) {
+    vec2 stone = world.xz + world.y * vec2(0.31, 0.86);
+    float mottling = noise21(stone * 0.64);
+    float grain = detail.weight > 0.99 ? 0.0 : filteredGrain(stone, mat == 3 ? 21.0 : 14.0);
+    grain = mix(grain, (detail.field.r - 0.5) * 1.27, detail.weight);
+    if (mat == 3) {
+      vec2 driven = stone * vec2(0.78, 2.15);
+      float wind = noise21(driven * 0.8 + vec2(mottling, -mottling) * 1.86);
+      base *= 0.86 + 0.16 * mottling + 0.09 * wind + (0.12 + 0.15 * detail.weight) * grain;
+      float sparkle = max(0.0, grain - 0.37) * 0.26 * direct;
+      specular += vec3(1.04, 0.89, 0.68) * sparkle * warmLight;
+    } else if (mat == 4) {
+      vec2 veins = vec2(dot(world, vec3(0.69, 1.13, 0.27)), dot(world, vec3(-0.52, 0.22, 0.64)));
+      float fault = noise21(veins * vec2(1.11, 0.37) + mottling * 1.75);
+      float cleft = smoothstep(0.15, 0.33, abs(fault - 0.47));
+      base *= 0.70 + 0.48 * mottling + 0.26 * cleft + (0.33 + 0.15 * detail.weight) * grain;
+    } else {
+      float runoff = noise21(vec2(stone.x * 3.4, world.y * 0.37) + 0.27);
+      float bloom = smoothstep(0.40, 0.77, mottling);
+      base *= (0.74 + 0.26 * runoff + 0.23 * bloom + grain * (0.19 + detail.weight * 0.40));
+      base += vec3(0.013, 0.011, 0.007) * bloom;
+#ifdef USE_MATERIAL_DETAIL
+      if (detail.weight > 0.023 && abs(n.y) < 0.62) {
+        vec3 offset = world - galleryOrigin.xyz;
+        float along = dot(offset.xz, galleryAxis.xy);
+        float side = dot(offset.xz, galleryAxis.zw);
+        float elevation = offset.y - along * galleryRoof.y;
+        if (along > -2.0 && along < galleryOrigin.w + 2.0 && abs(side) < galleryRoof.x + 2.1) {
+          float foot = 1.0 - smoothstep(0.18, 1.09 + runoff * 0.29, elevation);
+          float capillary = foot * (0.13 + 0.24 * runoff);
+          float mineralLip = smoothstep(0.56, 0.78, foot) * (1.0 - smoothstep(0.78, 0.94, foot));
+          base *= mix(vec3(1.0), vec3(0.66, 0.79, 0.77), capillary * detail.weight);
+          base += vec3(0.055, 0.047, 0.033) * mineralLip * runoff * detail.weight;
+        }
+      }
+#endif
+    }
+  } else if (mat == 14) {
+    base *= terrainTone;
+    base += vec3(0.010, 0.015, 0.020) * (1.0 - skylight) * exposedRock;
+  } else if (mat == 5 || mat == 6 || mat == 12 || mat == 15 || mat == 16) {
+    float roughness = mat == 12 ? 0.21 + polish : mat == 16 ? 0.31 : mat == 5 ? 0.40 : 0.13;
+    vec3 reflectance = mat == 5 ? mix(vec3(0.06), sqrt(base) * 0.64, 0.31)
+      : mat == 15 ? vec3(0.62, 0.69, 0.73) : vec3(0.040);
+    float variance = normalVariance(n);
+    float alphaSquared = filteredAlphaSquared(roughness, variance);
+    float reflectionBlur = 0.026 + sqrt(alphaSquared) * 0.58;
+    vec3 ray = reflect(-view, n);
+    vec3 reflection = (mat == 5 ? environmentReflection(ray, reflectionBlur) * (0.56 + 0.44 * gallery)
+      : carReflection(ray, reflectionBlur));
+    vec3 interfaceF = schlick(reflectance, incidence);
+    vec3 lobe = specularSun(n, view, alphaSquared, reflectance);
+    vec3 sunlight = vec3(1.23, 0.91, 0.59) * warmLight;
+    vec3 highlight = sunlight * lobe;
+    if (mat == 6) {
+      base *= 0.43 * (1.0 - interfaceF);
+      specular += reflection * interfaceF * 0.76 + highlight;
+      alpha *= mix(0.78, 1.13, fresnel);
+    } else if (mat == 15) {
+      base *= 0.4;
+      specular += reflection * interfaceF * 0.89 + highlight;
+    } else if (mat == 12) {
+      // The clear coat takes the first interface reflection. Light transmitted
+      // on entry and exit interacts with a rougher, colored binder underneath.
+      vec3 binder = vec3(0.027) + base * 0.20;
+      float flake = filteredGrain(local.xz + local.y * vec2(0.43, 0.77), 119.0);
+      vec3 substrate = specularSun(n, view, filteredAlphaSquared(0.47, variance), binder)
+        * (1.0 + flake * 0.24);
+      vec3 transmission = 1.0 - interfaceF;
+      base *= 0.93 * transmission;
+      specular += reflection * (interfaceF * 0.78 + binder * transmission * 0.22)
+        + highlight + sunlight * substrate * transmission * transmission;
+    } else if (mat == 16) {
+      float frequency = local.x * 330.0;
+      float mould = mix(0.95, 0.87 + 0.13 * abs(sin(frequency)), 1.0 - smoothstep(0.6, 3.1, fwidth(frequency)));
+      base *= mould;
+      specular += reflection * interfaceF * 0.47 + highlight * 0.68;
+    } else {
+      base *= 1.0 - interfaceF * 0.42;
+      specular += reflection * interfaceF * 0.64 + highlight * 0.74;
+    }
+  } else if (mat == 8 || mat == 17 || mat == 18) {
+    float grain = filteredGrain(local.xz + local.y * vec2(0.69, 0.89), mat == 17 ? 180.0 : 94.0);
+    float pores = mat == 17 ? 0.19 : 0.24;
+    base *= 0.78 + skylight * 0.24 + pores * grain;
+    if (mat == 18) {
+      float buff = 0.5 + noise21(local.yz * 32.0);
+      base *= 0.76 + 0.24 * buff;
+    }
+    specular += vec3(0.026, 0.032, 0.038) * fresnel * gallery;
+  } else if (mat == 9) {
+    float needles = hash21(floor(world.xz * 4.7 + world.y * 1.8));
+    base *= (0.69 + skylight * 0.24 + needles * 0.18);
+    illumination += vec3(0.17, 0.22, 0.11) * (1.0 - direct) * warmLight;
+  } else if (mat == 11) {
+    float wear = filteredGrain(world.xz + world.y * vec2(0.37, 0.61), 23.0);
+    base *= 0.91 + 0.19 * wear;
+  }
+
+  vec3 color = (base * illumination + specular) * exposure;
+  if (mat == 7) color = mix(color, base * (1.69 * exposure), 0.9);
+  color = aerialPerspective(color, world, view, distanceToEye, fog, eyeAir);
+  pixel = vec4(toDisplay(color), alpha);
+}
+`;
+
+const distantFragment = `#version 300 es
+precision highp float;
+in vec3 world;
+in vec3 norm;
+in vec4 tint;
+uniform vec3 eye;
+uniform vec3 sun;
+uniform vec2 fog;
+uniform vec2 eyeAir;
+out vec4 pixel;
+${atmosphere}
+void main() {
+  vec3 toEye = eye - world;
+  float distanceToEye = length(toEye);
+  vec3 view = toEye / max(0.001, distanceToEye);
+  vec3 n = normalize(norm);
+  float direct = max(dot(n, sun), 0.0) * tint.a;
+  vec3 beam = directSunlight() * direct * (1.0 - fog.x * 0.84);
+  vec3 base = tint.rgb * tint.rgb;
+  vec3 radiance = base * (openSkyLight(n, sun, fog.x) + beam);
+  pixel = vec4(toDisplay(aerialPerspective(radiance, world, view, distanceToEye, fog, eyeAir)), 1.0);
+}
+`;
+
+const skyVertex = `#version 300 es
+out vec2 uv;
+void main() {
+  uv = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)) * 2.0 - 1.0;
+  gl_Position = vec4(uv, 1.0, 1.0);
+}
+`;
+
+const skyFragment = `#version 300 es
+precision highp float;
+in vec2 uv;
+uniform vec3 forward;
+uniform vec3 right;
+uniform vec3 up;
+uniform vec3 sun;
+uniform vec2 field;
+uniform float fog;
+out vec4 pixel;
+${atmosphere}
+
+void main() {
+  vec3 ray = normalize(forward + uv.x * field.x * right + uv.y * field.y * up);
+  float sunAngle = max(0.0, dot(ray, sun));
+  vec3 haze = airColor(ray, sun, fog);
+  vec3 color = sphericalClouds(skyRamp(ray, sun, fog), ray, sun, 1.0);
+  float halo = pow(sunAngle, 580.0) * 0.52 + pow(sunAngle, 89.0) * 0.12;
+  float disc = smoothstep(0.99982, 0.99996, sunAngle);
+  color += vec3(1.78, 0.99, 0.52) * (halo + disc * 6.2) * (1.0 - 0.93 * fog);
+  color = mix(color, haze, fog * (0.72 + 0.19 * (1.0 - max(0.0, ray.y))));
+  float dither = hash21(gl_FragCoord.xy) - 0.5;
+  pixel = vec4(toDisplay(color) + dither / 255.0, 1.0);
+}
+`;
+
+const particleVertex = `#version 300 es
+precision highp float;
+layout(location=0) in vec3 position;
+layout(location=1) in float width;
+layout(location=2) in vec4 color;
+layout(location=3) in vec2 shape;
+uniform mat4 mvp;
+uniform float pixelScale;
+out vec4 tint;
+out vec3 ellipse;
+void main() {
+  gl_Position = mvp * vec4(position, 1.0);
+  float requested = width * pixelScale / max(0.1, gl_Position.w);
+  float stretch = clamp(shape.x, 1.0, 4.0);
+  gl_PointSize = clamp(requested * stretch, 1.0, 128.0);
+  ellipse = vec3(cos(shape.y), sin(shape.y), stretch);
+  tint = color;
+  tint.a *= min(1.0, requested) * smoothstep(0.1, 1.0, gl_Position.w)
+    * (1.0 - smoothstep(45.0, 175.0, gl_Position.w));
+}
+`;
+
+const particleFragment = `#version 300 es
+precision mediump float;
+in vec4 tint;
+in highp vec3 ellipse;
+out vec4 pixel;
+void main() {
+  vec2 p = gl_PointCoord * 2.0 - 1.0;
+  vec2 q = vec2(dot(p, ellipse.xy), dot(p, vec2(-ellipse.y, ellipse.x)) * ellipse.z);
+  float edge = max(0.0, 1.0 - dot(q, q));
+  pixel = vec4(tint.rgb, tint.a * edge * edge);
+}
+`;
+
+function bounds(vertices) {
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (let index = 0; index < vertices.length; index += STRIDE) {
+    for (let axis = 0; axis < 3; axis += 1) {
+      const value = vertices[index + axis];
+      lo[axis] = Math.min(lo[axis], value);
+      hi[axis] = Math.max(hi[axis], value);
+    }
+  }
+  const halfSize = subtract(hi, lo).map(value => value * 0.5);
+  return {
+    center: lo.map((value, axis) => (value + hi[axis]) * 0.5),
+    halfSize,
+    radius: Math.hypot(...halfSize)
+  };
+}
+
+function axisExtent(axis, halfSize) {
+  return Math.abs(axis[0]) * halfSize[0] + Math.abs(axis[1]) * halfSize[1] + Math.abs(axis[2]) * halfSize[2];
+}
+
+function matrixPoint(m, p) {
+  return [
+    m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12],
+    m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13],
+    m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14]
+  ];
+}
+
+export class Renderer {
+  constructor(canvas, options = {}) {
+    this.canvas = canvas;
+    const gl = canvas.getContext('webgl2', {
+      alpha: false,
+      antialias: options.antialias ?? true,
+      depth: true,
+      stencil: false,
+      powerPreference: 'high-performance'
+    });
+    if (!gl) throw new Error('First Light Rally requires WebGL 2.');
+    this.gl = gl;
+    this.scale = options.scale ?? 1;
+    this.maxPixels = options.maxPixels ?? 1920 * 1080;
+    this.shadowMap = options.shadows !== false && typeof gl.DEPTH_COMPONENT24 === 'number'
+      ? createSunlightMap(gl) : null;
+    this.reflectionProbe = options.reflections === false ? null : new ReflectionProbe(gl, program);
+    this.materialDetail = options.detail === false ? null : createMaterialDetail(gl);
+    const shadows = this.shadowMap ? '\n#define USE_SHADOWS' : '';
+    const wetReflection = this.reflectionProbe?.available ? '\n#define USE_WET_REFLECTION' : '';
+    const microstructure = this.materialDetail ? '\n#define USE_MATERIAL_DETAIL' : '';
+    const variant = source => source.replace('#version 300 es', '#version 300 es' + shadows + wetReflection + microstructure);
+    this.meshShader = program(gl, variant(meshVertex), variant(meshFragment),
+      ['mvp', 'model', 'eye', 'sun', 'fog', 'eyeAir', 'galleryOrigin', 'galleryAxis', 'galleryRoof',
+        'galleryPillar', 'mountainShade', 'headLamp', 'rearLamp', 'lampAxis', 'lampRight',
+        'exposure', 'skyline[0]', 'hasSkyline', 'lightMvp', 'sunlightMap', 'castShadows', 'wetMirror', 'wetProbe',
+        'materialDetail', 'detailControl']);
+    this.distantShader = program(gl, meshVertex, distantFragment, ['mvp', 'model', 'eye', 'sun', 'fog', 'eyeAir']);
+    this.skyShader = program(gl, skyVertex, skyFragment, ['forward', 'right', 'up', 'sun', 'field', 'fog']);
+    this.particleShader = program(gl, particleVertex, particleFragment, ['mvp', 'pixelScale']);
+    this.skyVAO = gl.createVertexArray();
+    this.particleVAO = gl.createVertexArray();
+    this.particleBuffer = gl.createBuffer();
+    this.particleData = new Float32Array(PARTICLE_STRIDE * 1024);
+    this.transparent = [];
+    this.opaque = [];
+    this.distant = [];
+    this.horizon = new Float32Array(HORIZON_SAMPLES);
+    this.horizonTarget = new Float32Array(HORIZON_SAMPLES);
+    this.horizonPosition = null;
+    gl.bindVertexArray(this.particleVAO);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.particleBuffer);
+    this.attribute(0, 3, PARTICLE_STRIDE, 0);
+    this.attribute(1, 1, PARTICLE_STRIDE, 3);
+    this.attribute(2, 4, PARTICLE_STRIDE, 4);
+    this.attribute(3, 2, PARTICLE_STRIDE, 8);
+    gl.bindVertexArray(null);
+    gl.enable(gl.DEPTH_TEST);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    if (this.reflectionProbe?.available) this.reflectionProbe.bind();
+  }
+
+  attribute(attribute, components, stride, offset) {
+    const { gl } = this;
+    gl.enableVertexAttribArray(attribute);
+    gl.vertexAttribPointer(attribute, components, gl.FLOAT, false, stride * 4, offset * 4);
+  }
+
+  upload(mesh) {
+    const { gl } = this;
+    const vertices = mesh instanceof MeshBuilder ? mesh.build() : mesh;
+    const vao = gl.createVertexArray();
+    const buffer = gl.createBuffer();
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
+    this.meshAttributes();
+    gl.bindVertexArray(null);
+    return { vao, buffer, count: vertices.length / STRIDE, ...bounds(vertices) };
+  }
+
+  meshAttributes() {
+    this.attribute(0, 3, STRIDE, 0);
+    this.attribute(1, 3, STRIDE, 3);
+    this.attribute(2, 4, STRIDE, 6);
+    this.attribute(3, 1, STRIDE, 10);
+  }
+
+  uploadCarGeometry({ commands, dispatch, count, center, halfSize, radius }) {
+    if (!count) return { count, center, halfSize, radius };
+    const { gl } = this;
+    const generator = this.carGenerator ??= createCarGenerator(gl);
+    const width = Math.min(commands.length / 4, 512);
+    const height = Math.ceil(commands.length / (width * 4));
+    let data = commands;
+    if (data.length !== width * height * 4) {
+      data = new Float32Array(width * height * 4);
+      data.set(commands);
+    }
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, generator.commands);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, width, height, 0, gl.RGBA, gl.FLOAT, data);
+    gl.bindVertexArray(generator.vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, generator.dispatch);
+    gl.bufferData(gl.ARRAY_BUFFER, dispatch, gl.STREAM_DRAW);
+
+    // Capture 3D vertices once and draw the resulting buffer directly on the GPU
+    // for color, shadow and wet-road passes. JavaScript never reads it back.
+    const buffer = gl.createBuffer();
+    gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, generator.feedback);
+    gl.bindBuffer(gl.TRANSFORM_FEEDBACK_BUFFER, buffer);
+    gl.bufferData(gl.TRANSFORM_FEEDBACK_BUFFER, count * STRIDE * 4, gl.STATIC_COPY);
+    gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, buffer);
+    gl.useProgram(generator.shader.program);
+    gl.uniform1i(generator.shader.uniforms.geometryCommands, 3);
+    gl.enable(gl.RASTERIZER_DISCARD);
+    gl.beginTransformFeedback(gl.TRIANGLES);
+    gl.drawArrays(gl.TRIANGLES, 0, count);
+    gl.endTransformFeedback();
+    gl.disable(gl.RASTERIZER_DISCARD);
+    gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, null);
+    gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null);
+    gl.activeTexture(gl.TEXTURE0);
+
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    this.meshAttributes();
+    gl.bindVertexArray(null);
+    return { vao, buffer, count, center, halfSize, radius };
+  }
+
+  dispose(mesh) {
+    this.gl.deleteVertexArray(mesh.vao);
+    this.gl.deleteBuffer(mesh.buffer);
+  }
+
+  resize(scale = this.scale) {
+    const { canvas } = this;
+    const cssWidth = canvas.clientWidth || canvas.width || 1;
+    const cssHeight = canvas.clientHeight || canvas.height || 1;
+    const multiplier = Math.min(scale, Math.sqrt(this.maxPixels / (cssWidth * cssHeight)));
+    const width = Math.max(1, Math.round(cssWidth * multiplier));
+    const height = Math.max(1, Math.round(cssHeight * multiplier));
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+    this.gl.viewport(0, 0, width, height);
+    return [width, height];
+  }
+
+  drawGalleryUniforms(uniforms) {
+    const { gl, gallery } = this;
+    if (!gallery) {
+      gl.uniform4f(uniforms.galleryOrigin, 0, 0, 0, 0);
+      return;
+    }
+    const { start, end, halfWidth, roofHeight, openSide, spacing, pillarOffset = 0, pillarWidth = 0.72 } = gallery;
+    const delta = subtract(end, start);
+    const length = Math.hypot(delta[0], delta[2]);
+    const tx = delta[0] / length, tz = delta[2] / length;
+    gl.uniform4f(uniforms.galleryOrigin, start[0], start[1], start[2], length);
+    gl.uniform4f(uniforms.galleryAxis, tx, tz, tz, -tx);
+    gl.uniform4f(uniforms.galleryRoof, halfWidth, delta[1] / length, roofHeight, openSide);
+    gl.uniform3f(uniforms.galleryPillar, spacing, pillarOffset, pillarWidth * 0.5);
+  }
+
+  drawHorizonUniforms(uniforms, eye, sun) {
+    const { gl, mountainHeight, horizon, horizonTarget } = this;
+    gl.uniform1f(uniforms.hasSkyline, mountainHeight ? 1 : 0);
+    if (!mountainHeight) {
+      gl.uniform1f(uniforms.mountainShade, 1);
+      return;
+    }
+    const moved = this.horizonPosition ? Math.hypot(...subtract(eye, this.horizonPosition)) : Infinity;
+    if (moved > 66) {
+      this.horizonPosition = eye.slice();
+      for (let i = 0; i < HORIZON_SAMPLES; i++) {
+        const angle = (i / HORIZON_SAMPLES * 2 - 1) * Math.PI;
+        const dx = Math.sin(angle), dz = Math.cos(angle);
+        let highest = -0.4;
+        for (const distance of HORIZON_STEPS) {
+          const height = mountainHeight(eye[0] + dx * distance, eye[2] + dz * distance);
+          highest = Math.max(highest, (height - eye[1]) / distance);
+        }
+        horizonTarget[i] = highest / Math.hypot(1, highest);
+      }
+      if (moved > 124) horizon.set(horizonTarget);
+    }
+    for (let i = 0; i < horizon.length; i++) horizon[i] += (horizonTarget[i] - horizon[i]) * 0.11;
+    gl.uniform1fv(uniforms['skyline[0]'], horizon);
+    const angle = (Math.atan2(sun[0], sun[2]) / (2 * Math.PI) + 0.5) * horizon.length;
+    const lower = Math.floor(angle);
+    const blend = angle - lower;
+    const skyline = horizon[lower % horizon.length] * (1 - blend) + horizon[(lower + 1) % horizon.length] * blend;
+    const visible = smooth(skyline - 0.021, skyline + 0.041, sun[1]);
+    gl.uniform1f(uniforms.mountainShade, 0.23 + visible * 0.77);
+  }
+
+  drawVehicleUniforms(uniforms, pose, fog) {
+    const { gl } = this;
+    if (!pose) {
+      gl.uniform4f(uniforms.headLamp, 0, 0, 0, 0);
+      gl.uniform4f(uniforms.rearLamp, 0, 0, 0, 0);
+      return;
+    }
+    const sin = Math.sin(pose.heading), cos = Math.cos(pose.heading);
+    const pitch = pose.pitch ?? 0;
+    const slope = Math.sin(pitch);
+    const positionScale = Math.cos(pitch);
+    const strength = vehicleLampLevel(pose, fog);
+    const red = smooth(0.10, 0.68, pose.brake ?? 0) * (0.48 + 0.52 * strength);
+    gl.uniform4f(uniforms.headLamp, pose.x + sin * 2.18 * positionScale,
+      pose.y + 0.022 + slope * 2.18, pose.z + cos * 2.18 * positionScale, strength);
+    gl.uniform4f(uniforms.rearLamp, pose.x - sin * 2.16 * positionScale,
+      pose.y + 0.03 - slope * 2.16, pose.z - cos * 2.16 * positionScale, red);
+    const aimed = pitch - 0.022;
+    const horizontal = Math.cos(aimed);
+    gl.uniform3f(uniforms.lampAxis, sin * horizontal, Math.sin(aimed), cos * horizontal);
+    gl.uniform3f(uniforms.lampRight, cos, 0, -sin);
+  }
+
+  drawSunlightMap(camera, drawables, sun, forward) {
+    const { gl, shadowMap } = this;
+    const advance = clamp(Math.hypot(...subtract(camera.target, camera.eye)) * 0.77, 9, 23);
+    const center = camera.eye.map((value, i) => value + forward[i] * advance);
+    const radius = SHADOW_RADIUS;
+    const light = sunlightProjection(center, sun, radius);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, shadowMap.buffer);
+    gl.viewport(0, 0, SHADOW_SIZE, SHADOW_SIZE);
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    gl.useProgram(shadowMap.shader.program);
+    const uniforms = shadowMap.shader.uniforms;
+    gl.uniformMatrix4fv(uniforms.lightMvp, false, light.matrix);
+    let lastModel;
+    for (const entry of drawables) {
+      const mesh = entry.mesh ?? entry;
+      if (!mesh.count || entry.transparent || entry.noShadow || (camera.cockpit && entry.model)) continue;
+      const model = entry.model ?? IDENTITY;
+      const center = model === IDENTITY ? mesh.center : matrixPoint(model, mesh.center);
+      const projected = axis => model === IDENTITY ? axisExtent(axis, mesh.halfSize) : mesh.radius;
+      if (Math.abs(dot(light.right, center) - light.x) > radius + projected(light.right) ||
+          Math.abs(dot(light.up, center) - light.y) > radius + projected(light.up) ||
+          Math.abs(dot(light.forward, center) - light.depth) > light.reach + projected(light.forward)) continue;
+      if (model !== lastModel) {
+        gl.uniformMatrix4fv(uniforms.model, false, model);
+        lastModel = model;
+      }
+      gl.bindVertexArray(mesh.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return light.matrix;
+  }
+
+  render(camera, drawables, particles = EMPTY) {
+    const { gl } = this;
+    const [width, height] = this.resize(camera.scale);
+    const { eye, target, up: worldUp = UP } = camera;
+    const forward = unit(subtract(target, eye));
+    const right = unit(cross(worldUp, forward));
+    const up = cross(forward, right);
+    const near = camera.near ?? 0.12;
+    const far = camera.far ?? 6400;
+    const tanHalf = Math.tan((camera.fov ?? 1.03) / 2);
+    const tanWide = tanHalf * width / height;
+    const vp = viewProjection(eye, right, up, forward, tanHalf, width / height, near, far);
+    const sun = unit(camera.sun ?? this.sun ?? SUN);
+    const fog = clamp(camera.fog ?? 0, 0, 1);
+
+    gl.depthFunc(gl.LESS);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+    const lightMatrix = this.shadowMap && camera.shadows !== false
+      ? this.drawSunlightMap(camera, drawables, sun, forward) : null;
+    const wetPass = this.reflectionProbe?.draw(camera, drawables, vp, sun);
+    if (lightMatrix || wetPass) gl.viewport(0, 0, width, height);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    const meshUniforms = this.meshShader.uniforms;
+    gl.useProgram(this.meshShader.program);
+    gl.uniformMatrix4fv(meshUniforms.mvp, false, vp);
+    gl.uniform3fv(meshUniforms.eye, eye);
+    gl.uniform3fv(meshUniforms.sun, sun);
+    const fogHeight = camera.fogCeiling ?? FOG_CEILING;
+    const heightInMist = clamp((eye[1] - fogHeight) * 0.034, 0, 11);
+    gl.uniform2f(meshUniforms.fog, fog, fogHeight);
+    gl.uniform2f(meshUniforms.eyeAir, heightInMist, Math.exp(-heightInMist));
+    if (this.materialDetail) {
+      gl.uniform1i(meshUniforms.materialDetail, 2);
+      gl.uniform2f(meshUniforms.detailControl,
+        camera.materialDetail === false ? 0 : 1, camera.inspection ? 54 : 26);
+    }
+    if (this.reflectionProbe?.available) {
+      gl.uniform1i(meshUniforms.wetMirror, 1);
+      gl.uniform3f(meshUniforms.wetProbe, 1 / width, 1 / height, wetPass ? 1 : 0);
+    }
+    if (this.shadowMap) {
+      gl.bindTexture(gl.TEXTURE_2D, this.shadowMap.tex);
+      gl.uniform1i(meshUniforms.sunlightMap, 0);
+      gl.uniform1f(meshUniforms.castShadows, lightMatrix ? 1 : 0);
+      gl.uniformMatrix4fv(meshUniforms.lightMvp, false, lightMatrix ?? IDENTITY);
+    }
+    this.drawGalleryUniforms(meshUniforms);
+    this.drawHorizonUniforms(meshUniforms, eye, sun);
+    this.drawVehicleUniforms(meshUniforms, camera.vehicle, fog);
+    this.transparent.length = 0;
+    this.opaque.length = 0;
+    this.distant.length = 0;
+    const horizontalMargin = Math.hypot(1, tanWide);
+    const verticalMargin = Math.hypot(1, tanHalf);
+    const planes = [
+      forward.map((axis, i) => axis * tanWide + right[i]),
+      forward.map((axis, i) => axis * tanWide - right[i]),
+      forward.map((axis, i) => axis * tanHalf + up[i]),
+      forward.map((axis, i) => axis * tanHalf - up[i]),
+    ];
+    let lastModel, lastLight;
+    const draw = (mesh, model, light) => {
+      if (model !== lastModel) {
+        gl.uniformMatrix4fv(meshUniforms.model, false, model);
+        lastModel = model;
+      }
+      if (light !== lastLight) {
+        gl.uniform1f(meshUniforms.exposure, light);
+        lastLight = light;
+      }
+      gl.bindVertexArray(mesh.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+    };
+
+    for (const entry of drawables) {
+      const mesh = entry.mesh ?? entry;
+      if (!mesh.count) continue;
+      const model = entry.model ?? IDENTITY;
+      const isStatic = model === IDENTITY;
+      const center = isStatic ? mesh.center : matrixPoint(model, mesh.center);
+      const relative = subtract(center, eye);
+      const depth = dot(relative, forward);
+      let extent;
+      if (isStatic) {
+        extent = axisExtent(forward, mesh.halfSize);
+        if (depth + extent < near || depth - extent > far) continue;
+        if (planes.some(plane => dot(relative, plane) < -axisExtent(plane, mesh.halfSize))) continue;
+      } else {
+        extent = mesh.radius * Math.max(
+          Math.hypot(model[0], model[1], model[2]),
+          Math.hypot(model[4], model[5], model[6]),
+          Math.hypot(model[8], model[9], model[10])
+        );
+        if (depth + extent < near || depth - extent > far) continue;
+        if (Math.abs(dot(relative, right)) > depth * tanWide + extent * horizontalMargin) continue;
+        if (Math.abs(dot(relative, up)) > depth * tanHalf + extent * verticalMargin) continue;
+      }
+      const light = entry.light ?? (isStatic ? 1 : camera.galleryLight ?? 1);
+      if (entry.transparent) this.transparent.push({ mesh, model, light, depth });
+      else if (entry.farTerrain && isStatic) this.distant.push({ mesh, depth: depth - extent });
+      else this.opaque.push({ mesh, model, light, depth: depth - extent });
+    }
+    // Draw nearby opaque surfaces first so the depth test skips shading the
+    // landscape under the vehicle, guardrails and cockpit.
+    this.opaque.sort((a, b) => a.depth - b.depth);
+    for (const entry of this.opaque) draw(entry.mesh, entry.model, entry.light);
+
+    if (this.distant.length) {
+      gl.useProgram(this.distantShader.program);
+      const uniforms = this.distantShader.uniforms;
+      gl.uniformMatrix4fv(uniforms.mvp, false, vp);
+      gl.uniformMatrix4fv(uniforms.model, false, IDENTITY);
+      gl.uniform3fv(uniforms.eye, eye);
+      gl.uniform3fv(uniforms.sun, sun);
+      gl.uniform2f(uniforms.fog, fog, fogHeight);
+      gl.uniform2f(uniforms.eyeAir, heightInMist, Math.exp(-heightInMist));
+      this.distant.sort((a, b) => a.depth - b.depth);
+      for (const { mesh } of this.distant) {
+        gl.bindVertexArray(mesh.vao);
+        gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+      }
+    }
+
+    gl.depthFunc(gl.LEQUAL);
+    gl.depthMask(false);
+    gl.useProgram(this.skyShader.program);
+    const sky = this.skyShader.uniforms;
+    gl.uniform3fv(sky.forward, forward);
+    gl.uniform3fv(sky.right, right);
+    gl.uniform3fv(sky.up, up);
+    gl.uniform3fv(sky.sun, sun);
+    gl.uniform2f(sky.field, tanWide, tanHalf);
+    gl.uniform1f(sky.fog, fog);
+    gl.bindVertexArray(this.skyVAO);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    if (this.transparent.length) {
+      gl.enable(gl.BLEND);
+      gl.useProgram(this.meshShader.program);
+      this.transparent.sort((a, b) => b.depth - a.depth);
+      for (const entry of this.transparent) draw(entry.mesh, entry.model, entry.light);
+    }
+    if (particles.length) this.drawParticles(particles, vp, height / (2 * tanHalf));
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+  }
+
+  drawParticles(particles, vp, scale) {
+    const { gl } = this;
+    const count = Math.min(particles.length, this.particleData.length / PARTICLE_STRIDE);
+    const data = this.particleData;
+    const spray = [0.74, 0.80, 0.84];
+    for (let index = 0; index < count; index += 1) {
+      const p = particles[index];
+      const offset = index * PARTICLE_STRIDE;
+      const color = p.color ?? spray;
+      data[offset] = p.x;
+      data[offset + 1] = p.y;
+      data[offset + 2] = p.z;
+      data[offset + 3] = p.size;
+      data[offset + 4] = color[0];
+      data[offset + 5] = color[1];
+      data[offset + 6] = color[2];
+      data[offset + 7] = p.alpha ?? p.a ?? 1;
+      data[offset + 8] = p.stretch ?? 1;
+      data[offset + 9] = p.angle ?? 0;
+    }
+    gl.enable(gl.BLEND);
+    gl.useProgram(this.particleShader.program);
+    gl.uniformMatrix4fv(this.particleShader.uniforms.mvp, false, vp);
+    gl.uniform1f(this.particleShader.uniforms.pixelScale, scale);
+    gl.bindVertexArray(this.particleVAO);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.particleBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, data.subarray(0, count * PARTICLE_STRIDE), gl.STREAM_DRAW);
+    gl.drawArrays(gl.POINTS, 0, count);
+  }
+}
+
+function shadowDisc(renderer, opacity) {
+  const mesh = new MeshBuilder();
+  const count = 20;
+  const ring = (i, scale) => {
+    const angle = 2 * Math.PI * (i % count) / count;
+    const c = Math.cos(angle), s = Math.sin(angle);
+    return [Math.sign(c) * Math.abs(c) ** 0.72 * scale, 0, Math.sign(s) * Math.abs(s) ** 0.72 * scale];
+  };
+  const tint = alpha => [0.049, 0.065, 0.085, alpha * opacity];
+  const dark = tint(1), mid = tint(0.62), light = tint(0);
+  for (let edge = 0; edge < count; edge += 1) {
+    const a = ring(edge, 0.62), b = ring(edge + 1, 0.62);
+    const c = ring(edge, 0.84), d = ring(edge + 1, 0.84);
+    mesh.triangle([0, 0, 0], a, b, dark, MAT.SHADOW);
+    mesh.quad(a, c, d, b, [dark, mid, mid, dark], MAT.SHADOW);
+    mesh.quad(c, ring(edge, 1), ring(edge + 1, 1), d, [mid, light, light, mid], MAT.SHADOW);
+  }
+  return renderer.upload(mesh);
+}
+
+function shadowModel(x, z, plane, yaw, width, length, height) {
+  const model = modelMatrix([x, height, z], yaw, 0, 0, [width, 1, length]);
+  model[1] = model[0] * plane[0] + model[2] * plane[1];
+  model[9] = model[8] * plane[0] + model[10] * plane[1];
+  return model;
+}
+
+export class CarShadow {
+  constructor(renderer, contact) {
+    this.renderer = renderer;
+    this.contact = contact;
+    this.occlusion = shadowDisc(renderer, 0.61);
+    this.projection = shadowDisc(renderer, 0.29);
+  }
+
+  drawables(pose, camera) {
+    const { x, y, z, s, heading } = pose;
+    const ground = this.contact(x, z, s);
+    const plane = [
+      ground.grade * ground.tx + ground.bank * ground.rx,
+      ground.grade * ground.tz + ground.bank * ground.rz
+    ];
+    const airborne = clamp(y - ground.y - 0.56, 0, 1);
+    const lift = 0.032;
+    const contactShade = {
+      mesh: this.occlusion,
+      model: shadowModel(x, z, plane, heading, 1.17 + airborne * 0.36, 2.43 + airborne * 0.44, ground.y + lift),
+      light: 1 - airborne * 0.78,
+      transparent: true
+    };
+
+    const direct = 1 - (camera.fog ?? 0);
+    const castsShadow = this.renderer.shadowMap && camera.shadows !== false && !camera.cockpit;
+    if (direct < 0.07 || castsShadow) return [contactShade];
+    const sun = camera.sun ?? this.renderer.sun ?? SUN;
+    const elevation = Math.max(0.12, sun[1] - sun[0] * plane[0] - sun[2] * plane[1]);
+    const reach = Math.min(4.15, (0.70 + airborne) / elevation);
+    const dx = -sun[0] * reach * 0.60, dz = -sun[2] * reach * 0.60;
+    const angle = Math.atan2(-sun[0], -sun[2]);
+    const sunAngle = Math.abs(Math.sin(angle - heading));
+    const projectedShade = {
+      mesh: this.projection,
+      model: shadowModel(x + dx, z + dz, plane, angle,
+        1.05 + 0.54 * sunAngle, 1.15 + reach * 0.68,
+        ground.y + dx * plane[0] + dz * plane[1] + lift * 0.92),
+      light: direct,
+      transparent: true
+    };
+    return [projectedShade, contactShade];
+  }
+}

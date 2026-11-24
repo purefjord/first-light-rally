@@ -1,0 +1,9 @@
+.first-light-git/
+artifacts/
+dist/
+dist.new/
+__pycache__/
+*.pyc
+.publish/
+.clean/
+.work/
