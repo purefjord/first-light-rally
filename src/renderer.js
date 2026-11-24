@@ -776,6 +776,12 @@ float filteredAlphaSquared(float roughness, float variance) {
   return min(1.0, alpha * alpha + variance + 0.00016);
 }
 
+// Split-sum style Fresnel for rough surfaces: the grazing rise is capped by
+// roughness (Fdez-Aguera), so rough asphalt and snow do not mirror the sky.
+float roughFresnel(float f0, float roughness, float alignment) {
+  return f0 + (max(1.0 - roughness, f0) - f0) * fifth(1.0 - clamp(alignment, 0.0, 1.0));
+}
+
 vec3 schlick(vec3 reflectance, float alignment) {
   return mix(reflectance, vec3(1.0), fifth(1.0 - clamp(alignment, 0.0, 1.0)));
 }
@@ -913,6 +919,12 @@ void main() {
 #ifndef TERRAIN_MAP
   if (mat == 14) n = terrainSurface(n, terrainTone, exposedRock);
 #endif
+  // Road-space vertices (environment.js lane()) carry 100 + lateral offset in
+  // alpha and the stage distance in blue; their colour is near-grey, b = 2g - r.
+  bool roadSpace = tint.a > 50.0;
+  float roadLat = tint.a - 100.0;
+  float roadS = tint.b;
+  vec3 tintColor = roadSpace ? vec3(tint.r, tint.g, 2.0 * tint.g - tint.r) : tint.rgb;
   float incidence = max(dot(n, view), 0.0);
   float skylight = max(0.0, n.y);
   float direct = max(0.0, dot(n, sun));
@@ -944,13 +956,13 @@ void main() {
       (mat == 1 || mat == 2 || mat == 3 || mat == 10 || mat == 11 || mat == 14)) {
     illumination += vehicleLight(n);
   }
-  vec3 base = tint.rgb * tint.rgb;
+  vec3 base = tintColor * tintColor;
 #ifdef TERRAIN_MAP
   base = ground.albedo;
 #endif
   float fresnel = fifth(1.0 - incidence);
   vec3 specular = vec3(0.0);
-  float alpha = tint.a;
+  float alpha = roadSpace ? 1.0 : tint.a;
 #ifdef FOLIAGE
   // Vertex colour is (atlas u, atlas v, shade, snow). Snow lies on the upper,
   // outer needles; inner needles are shadowed by the spray itself.
@@ -968,6 +980,74 @@ void main() {
     float seal = noise21(road * 0.39);
     float broad = noise21(road * vec2(0.037, 0.053) + vec2(5.6, -1.8));
     base *= 0.84 + 0.28 * broad + 0.13 * seal + 0.43 * aggregate;
+    if (mat == 1 && roadSpace) {
+      // Winter pass road. Traffic keeps two dark, damp, polished wheel tracks
+      // per lane; salt dries to a pale haze between them and on the crown;
+      // grit and slush gather at the broken edge; old cracks are sealed with
+      // glossy bitumen.
+      float lateral = abs(roadLat);
+      vec2 w = world.xz;
+      float wander = (noise21(w * 0.043) - 0.5) * 0.42;
+      float t1 = (lateral - 1.36 - wander) / 0.42;
+      float t2 = (lateral - 3.04 - wander * 0.7) / 0.46;
+      float track = max(exp(-t1 * t1), 0.88 * exp(-t2 * t2));
+      float haze = noise21(w * vec2(0.27, 0.19) + 3.1) * 0.65 + noise21(w * 1.9 - 7.0) * 0.35;
+      float edge = smoothstep(3.72, 4.34, lateral + (noise21(w * 0.83) - 0.5) * 0.42);
+      float salt = clamp((1.0 - track) * smoothstep(0.42, 0.85, haze) * 0.55 + edge * 0.3, 0.0, 1.0);
+      float damp = track * smoothstep(0.30, 0.75, 0.7 * noise21(w * 0.11 + 9.0) + 0.3 * haze);
+      float slush = edge * smoothstep(0.35, 0.65, noise21(w * vec2(0.9, 1.3) + 1.7));
+      float lumps = slush * smoothstep(0.58, 0.72, noise21(w * 4.1 + 2.0) * 0.7 + noise21(w * 13.0) * 0.3)
+        * detailVisibility(w * 4.1);
+
+      // Sealed cracks: transverse thermal cracks at irregular spacing, each
+      // across part of the width, and the seam between the two paving runs.
+      float span = max(max(fwidth(roadS), fwidth(roadLat)), 1e-4);
+      float cell = floor(roadS / 6.5);
+      vec4 h = vec4(hash21(vec2(cell, 7.0)), hash21(vec2(cell, 3.0)), hash21(vec2(cell, 11.0)), hash21(vec2(cell, 17.0)));
+      float crackS = (cell + 0.15 + 0.7 * h.x) * 6.5 + roadLat * (h.y - 0.5) * 0.16
+        + (noise21(vec2(roadLat * 1.7, cell * 3.1)) - 0.5) * 0.22 + (noise21(vec2(roadLat * 9.0, cell)) - 0.5) * 0.03;
+      float reach = step(mix(-4.6, -0.5, h.z), roadLat) * step(roadLat, mix(0.5, 4.6, h.w)) * step(0.3, h.y);
+      float halfWidth = 0.012 + 0.008 * noise21(vec2(roadLat * 2.3, cell));
+      float crack = clamp((halfWidth - abs(roadS - crackS)) / span + 0.5, 0.0, 1.0)
+        * min(1.0, 2.0 * halfWidth / span) * reach;
+      float seam = abs(roadLat - 0.07 - (noise21(vec2(roadS * 0.31, 1.0)) - 0.5) * 0.09);
+      crack = max(crack, clamp((0.02 - seam) / span + 0.5, 0.0, 1.0) * min(1.0, 0.04 / span)
+        * smoothstep(0.35, 0.5, noise21(vec2(roadS * 0.06, 4.0))));
+
+      // Repair patches: a lane-wide rectangle of newer, darker asphalt with a
+      // sealed joint all round, a few per kilometre.
+      float block = floor(roadS / 23.0);
+      vec4 k = vec4(hash21(vec2(block, 23.0)), hash21(vec2(block, 29.0)), hash21(vec2(block, 31.0)), hash21(vec2(block, 37.0)));
+      float side = k.y < 0.5 ? -1.0 : 1.0;
+      float s0 = block * 23.0 + 2.0 + 9.0 * k.z, s1 = s0 + 3.0 + 9.0 * k.w;
+      float l0 = side * (0.1 + 0.25 * k.z), l1 = side * (3.4 + 0.9 * k.w);
+      vec2 inside = vec2(min(roadS - s0, s1 - roadS), min(roadLat - min(l0, l1), max(l0, l1) - roadLat));
+      float patched = step(0.62, k.x);
+      float within = patched * clamp(min(inside.x, inside.y) / span + 0.5, 0.0, 1.0);
+      float rim = patched * clamp((0.03 - abs(min(inside.x, inside.y))) / span + 0.5, 0.0, 1.0) * min(1.0, 0.06 / span);
+      crack = max(crack * (1.0 - within), rim) * (1.0 - edge);
+      track *= 1.0 - 0.45 * within;
+      salt *= 1.0 - 0.6 * within;
+      base *= mix(1.0, 0.68, within);
+
+      base *= mix(1.0, 0.74, track) * mix(1.0, 0.8, damp);
+      base = mix(base, vec3(0.26, 0.26, 0.27), salt * 0.35);
+      base = mix(base, vec3(0.16, 0.155, 0.15), slush * 0.8);
+      base = mix(base, vec3(0.36, 0.37, 0.39), lumps * 0.6);
+      base = mix(base, vec3(0.022, 0.022, 0.024), crack * 0.85);
+
+      float roughness = clamp(0.88 - 0.24 * track - 0.30 * damp - 0.15 * crack - 0.12 * within + 0.1 * salt
+        - 0.42 * slush * (1.0 - lumps), 0.14, 0.92);
+      float alphaSquared = filteredAlphaSquared(roughness, normalVariance(geometryNormal));
+      float f = roughFresnel(0.04, roughness, incidence);
+      vec3 ray = reflect(-view, n);
+      specular += environmentReflection(ray, 0.026 + 0.58 * roughness * roughness) * f
+        * mix(0.57, 1.0, gallery);
+      // Dry chip seal scatters most of the low sun; damp tracks and fresh
+      // bitumen give the silver glare.
+      specular += directSunlight() * specularSun(n, view, alphaSquared, vec3(0.04)) * warmLight
+        * mix(0.35, 1.0, max(damp, max(crack, within * 0.6)));
+    }
     if (mat == 2) {
       vec2 relative = road - galleryOrigin.xz;
       vec2 across = galleryAxis.zw * 1.28, along = galleryAxis.xy * 0.33;
@@ -1020,6 +1100,26 @@ void main() {
       float wind = noise21(driven * 0.8 + vec2(mottling, -mottling) * 1.86);
       base *= 0.86 + 0.16 * mottling + 0.09 * wind + (0.12 + 0.15 * detail.weight) * grain;
       float sparkle = max(0.0, grain - 0.37) * 0.26 * direct;
+      if (roadSpace) {
+        // Ploughed bank: a toe of grey slush and grit against the asphalt,
+        // traffic spray thinning up the face, clean snow on the crest.
+        float outside = abs(roadLat) - 4.4;
+        vec2 w = world.xz;
+        float toe = 0.34 + 0.24 * noise21(w * 0.7) + 0.1 * noise21(w * 3.1);
+        float slush = 1.0 - smoothstep(toe - 0.14, toe + 0.06, outside);
+        float spray = exp(-outside / 0.7) * (0.5 + 0.5 * noise21(w * vec2(1.3, 0.9) + 4.0))
+          * (0.7 + 0.3 * noise21(w * 5.3)) * (1.0 - slush);
+        base = mix(base, vec3(0.31, 0.295, 0.27), clamp(spray, 0.0, 1.0) * 0.7);
+        float chunks = smoothstep(0.55, 0.7, noise21(w * 3.7 - 1.0) * 0.7 + noise21(w * 11.0) * 0.3)
+          * detailVisibility(w * 3.7);
+        base = mix(base, mix(vec3(0.15, 0.148, 0.143), vec3(0.34, 0.35, 0.36), chunks), slush);
+        sparkle *= 1.0 - max(slush, spray * 0.8);
+        float roughness = mix(0.62, 0.2, slush * (1.0 - chunks));
+        float alphaSquared = filteredAlphaSquared(roughness, normalVariance(geometryNormal));
+        float f = roughFresnel(0.02, roughness, incidence);
+        specular += (environmentReflection(reflect(-view, n), 0.026 + 0.58 * roughness * roughness) * f
+          + directSunlight() * specularSun(n, view, alphaSquared, vec3(0.02)) * warmLight) * slush;
+      }
       specular += vec3(1.04, 0.89, 0.68) * sparkle * warmLight;
     } else if (mat == 4) {
       vec2 veins = vec2(dot(world, vec3(0.69, 1.13, 0.27)), dot(world, vec3(-0.52, 0.22, 0.64)));
@@ -1122,6 +1222,17 @@ void main() {
   } else if (mat == 11) {
     float wear = filteredGrain(world.xz + world.y * vec2(0.37, 0.61), 23.0);
     base *= 0.91 + 0.19 * wear;
+    if (roadSpace) {
+      // Road paint: chipped down to the asphalt in flakes, thinnest where
+      // tyres cut the line, dulled by the same salt haze as the road.
+      vec2 w = world.xz;
+      float flakes = noise21(w * 6.3) * 0.55 + noise21(w * 19.0 + 3.0) * 0.45;
+      flakes = mix(0.5, flakes, detailVisibility(w * 19.0));
+      float worn = smoothstep(0.6, 0.66, flakes + (noise21(w * 0.35) - 0.5) * 0.45);
+      float asphalt = 0.1 * (0.84 + 0.28 * noise21(w * vec2(0.037, 0.053) + vec2(5.6, -1.8)));
+      base = mix(base, vec3(asphalt, asphalt * 1.03, asphalt * 1.1), worn * 0.85);
+      base *= 0.86 + 0.14 * noise21(w * 1.7);
+    }
   }
 
   specular *= mix(1.0, ao, 0.6);
@@ -1154,13 +1265,14 @@ void main() {
   float distanceToEye = length(toEye);
   vec3 view = toEye / max(0.001, distanceToEye);
   vec3 n = normalize(norm);
-  vec3 base = tint.rgb * tint.rgb;
+  vec3 tintColor = tint.a > 50.0 ? vec3(tint.r, tint.g, 2.0 * tint.g - tint.r) : tint.rgb;
+  vec3 base = tintColor * tintColor;
 #ifdef TERRAIN_MAP
   Ground ground = terrainGround(world);
   n = ground.normal;
   base = ground.albedo;
 #endif
-  float direct = max(dot(n, sun), 0.0) * tint.a;
+  float direct = max(dot(n, sun), 0.0) * (tint.a > 50.0 ? 1.0 : tint.a);
   vec3 beam = directSunlight() * direct * (1.0 - fog.x * 0.84);
   vec3 radiance = base * (openSkyLight(n, sun, fog.x) + beam);
   pixel = present(aerialPerspective(radiance, world, view, distanceToEye, fog, eyeAir), 1.0);

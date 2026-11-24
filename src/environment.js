@@ -438,6 +438,24 @@ function band(mesh, a, b, leftA, rightA, leftB, rightB, lift, color, material) {
     roadPoint(b, rightB, lift), roadPoint(a, rightA, lift), color, material);
 }
 
+// Road-space vertices carry road coordinates in their colour: alpha holds
+// ROAD_SPACE + signed lateral offset (opaque passes never blend, so alpha is
+// free) and blue holds the stage distance s. These surfaces are near-grey, so
+// the shaders rebuild blue as 2g - r. Used for wheel tracks, cracks, patches,
+// slush, salt and the ploughed bank face.
+const ROAD_SPACE = 100;
+function lane(color, offset, s) {
+  const c = typeof color === 'string'
+    ? [1, 3, 5].map(i => Number.parseInt(color.slice(i, i + 2), 16) / 255) : color;
+  return [c[0], c[1], s, ROAD_SPACE + offset];
+}
+
+function laneBand(mesh, a, b, leftA, rightA, leftB, rightB, lift, color, material) {
+  mesh.quad(roadPoint(a, leftA, lift), roadPoint(b, leftB, lift),
+    roadPoint(b, rightB, lift), roadPoint(a, rightA, lift),
+    [lane(color, leftA, a.s), lane(color, leftB, b.s), lane(color, rightB, b.s), lane(color, rightA, a.s)], material);
+}
+
 function availableShoulder(p, side) {
   if (p.s >= VIADUCT.start && p.s <= VIADUCT.end) return 6.6;
   for (let width = 11; width < 26; width += 2.5) {
@@ -451,13 +469,14 @@ function availableShoulder(p, side) {
 const BANK_EDGE = 11.2;
 
 function shoulder(mesh, a, b, side, widthA, widthB) {
-  const levels = [ROAD_HALF_WIDTH, 4.61, 4.98, 5.42, 5.94, 6.8, 8.5, 11.2, 16, 23, 26];
+  const levels = [ROAD_HALF_WIDTH, 4.5, 4.61, 4.78, 4.98, 5.2, 5.42, 5.68, 5.94, 6.35, 6.8, 7.6, 8.5, 11.2, 16, 23, 26];
   function point(p, width, level) {
-    const extra = clamp((level - ROAD_HALF_WIDTH) * .23, 0, .28) *
-      noise(p.s * .37 + side * 9, level * .82);
+    // One jitter per station, growing with the level, so levels never cross
+    // (crossed levels fold the bank into dark stripes).
+    const extra = clamp((level - ROAD_HALF_WIDTH) * .23, 0, .28) * noise(p.s * .37 + side * 9, 3.1);
     const offset = Math.min(width + (width >= 22 ? Math.sin(p.s * .26 + level) * .67 : 0), level + extra) * side;
     const q = roadPoint(p, offset);
-    q[1] += noise(p.s * .39 + side, level * 1.7) * .18 *
+    q[1] += noise(p.s * .39 + side, level * .55) * .18 *
       smooth(4.53, 5.57, level) * (1 - smooth(6.4, 9.1, level));
     if (Math.abs(offset) > 8.2) {
       const slope = terrain(q[0], q[2]);
@@ -465,6 +484,7 @@ function shoulder(mesh, a, b, side, widthA, widthB) {
     }
     // With baked ground the bank ends on the terrain itself at 11.2 m.
     if (bakedGround && level >= BANK_EDGE) q[1] = groundHeight(q[0], q[2]) + .04;
+    q.lateral = offset;
     return q;
   }
   function normal(p, level) {
@@ -494,14 +514,15 @@ function shoulder(mesh, a, b, side, widthA, widthB) {
     const points = side > 0 ? [a1, b1, b2, a2] : [a2, b2, b1, a1];
     const mapping = side > 0 ? [[a, lo], [b, lo], [b, hi], [a, hi]] : [[a, hi], [b, hi], [b, lo], [a, lo]];
     const shade = mapping.map(([p, level], index) => {
-      const color = tint(p, level);
+      const color = lane(tint(p, level), points[index].lateral, p.s);
       if (level < 8.5) return color;
       const q = points[index];
       const terrainColor = groundColor(q[0], q[1], q[2], normal(p, level), level);
-      return color.map((value, j) => mix(value, terrainColor[j], smooth(8.5, 17, level)));
+      const plain = tint(p, level);
+      return lane([0, 1, 2].map(j => mix(plain[j], terrainColor[j], smooth(8.5, 17, level))), points[index].lateral, p.s);
     });
-    mesh.quad(...points, shade, i < 6 || bakedGround ? MAT.SNOW : (MAT.TERRAIN ?? MAT.ROCK),
-      i < 6 ? mapping.map(([p, level]) => normal(p, level)) : undefined);
+    mesh.quad(...points, shade, lo < 8.5 || bakedGround ? MAT.SNOW : (MAT.TERRAIN ?? MAT.ROCK),
+      lo < 8.5 ? mapping.map(([p, level]) => normal(p, level)) : undefined);
   }
 }
 
@@ -559,7 +580,7 @@ function pavement(mesh, a, b) {
       Math.sin(p.s * .011 + i * 1.77) * .16;
     const patch = .031 * noise(p.s * .027, i * 1.73);
     const aggregate = tone + patch;
-    return [roadPoint(p, offset + shift), [aggregate, aggregate + .013, aggregate + .030]];
+    return [roadPoint(p, offset + shift), lane([aggregate, aggregate + .013, aggregate + .030], offset + shift, p.s)];
   }
   const near = asphaltProfile.map((_, i) => vertex(a, i));
   const far = asphaltProfile.map((_, i) => vertex(b, i));
@@ -602,9 +623,9 @@ function pavementRepairs(mesh, sectionStart, sectionEnd) {
       const [al, ar] = side(a, start, end, middle, width);
       const [bl, br] = side(b, start, end, middle, width);
       const tone = .287 + .016 * noise(s * .17, middle * 2.9);
-      band(mesh, a, b, al, ar, bl, br, .012, [tone, tone + .012, tone + .032], MAT.ROAD);
+      laneBand(mesh, a, b, al, ar, bl, br, .012, [tone, tone + .012, tone + .032], MAT.ROAD);
       if (s > start + 1 && s < end - 1) {
-        band(mesh, a, b, al - .023, al + .009, bl - .023, bl + .009, .016,
+        laneBand(mesh, a, b, al - .023, al + .009, bl - .023, bl + .009, .016,
           '#3b4148', MAT.ROAD);
       }
     }
@@ -743,10 +764,10 @@ function roadSection(renderer, drawables, start, end) {
         .083 * noise(a.s * .087, side * 3.7);
       const color = [weather, weather * .975, weather * .92];
       const narrow = .046 + .006 * noise(a.s * .36 + side, 19);
-      band(mesh, a, b, stripe - narrow, stripe + narrow, stripe - narrow, stripe + narrow, .021, color, MAT.DECAL);
+      laneBand(mesh, a, b, stripe - narrow, stripe + narrow, stripe - narrow, stripe + narrow, .021, color, MAT.DECAL);
     }
     if (((s + 32) % 17 < 5.8 || Math.abs(a.curvature) > .015) && s > 15 && Math.abs(s - COURSE_LENGTH) > 13) {
-      band(mesh, a, b, -.044, .044, -.044, .044, .021, '#c0beb1', MAT.DECAL);
+      laneBand(mesh, a, b, -.044, .044, -.044, .044, .021, '#c0beb1', MAT.DECAL);
     }
     for (const [lo, hi, side] of RAILS) {
       if (s < lo || s >= hi) continue;
