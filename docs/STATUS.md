@@ -33,6 +33,10 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c}/` (m2 
   ends — `guardrail`/`railPost`), gallery icicles (glass, transparent pass).
   `lookdev.py --view NAME=JSON` for ad-hoc cameras (photo mode parks the car at `s`; pick an `s`
   away from the shot). User hasn't given a verdict on M3/M4 yet.
+- **2026-11-25** — First user feedback after driving: "the trees look desegmented on top, i can
+  clearly see the sheets". Fix: near trees get a core of 3 crossed silhouette cards (closes the
+  whorl gaps, hides the trunk), no leader cards (they read as a green leaf), upper boughs shorter
+  and 7 narrower cards per whorl; stone-pine tufts split into two smaller clusters per branch.
 
 ## NEXT STEPS
 1. Start the server (from the project folder): `node tools/build.mjs; node tools/serve.mjs`

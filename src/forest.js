@@ -204,10 +204,15 @@ function card(mesh, material, origin, axis, side, length, width, tile, shade, sn
 }
 
 // Distant tree: two crossed upright cards carrying a whole-tree silhouette.
-function standing(mesh, material, site, tile, width, random) {
+// Crossed upright cards carrying a whole-tree silhouette: the far LOD on its
+// own (2 cards + a crown card), and the core of near trees (3 cards), which
+// closes the gaps between whorls so the branch cards never read as sheets.
+function standing(mesh, material, site, tile, width, random, core = false) {
   const { x, y, z, height: H, snow } = site;
   const turn = random() * Math.PI;
-  for (const a of [turn, turn + Math.PI / 2]) {
+  const count = core ? 3 : 2;
+  for (let k = 0; k < count; k++) {
+    const a = turn + k * Math.PI / count;
     const side = [Math.cos(a) * width / 2, 0, Math.sin(a) * width / 2];
     const corners = [[x - side[0], y - 0.3, z - side[2]], [x + side[0], y - 0.3, z + side[2]],
       [x + side[0], y + H, z + side[2]], [x - side[0], y + H, z - side[2]]];
@@ -216,6 +221,7 @@ function standing(mesh, material, site, tile, width, random) {
     const colors = uv.map(([u, v]) => [tile * 0.25 + u * 0.25, v, 0.8 + 0.2 * random(), snow * 0.5]);
     mesh.quad(corners[0], corners[1], corners[2], corners[3], colors, material, normals);
   }
+  if (core) return;
   // Seen from above the crossed cards are lines: a horizontal crown of pine
   // clumps (tile 3, upper half) keeps the tree a dark spot on the snow.
   const r = width * 0.42, h = y + H * 0.38;
@@ -252,12 +258,12 @@ function spruce(wood, mesh, material, site, random, detail) {
   const crownBase = H * (0.04 + random() * 0.12);
   trunk(wood, [0.16, 0.12, 0.09], [x, y - 0.3, z], H * 0.8, H * 0.018 + 0.04, lean, detail > 0.5 ? 6 : 4);
   const step = Math.max(0.28, H / (detail > 0.5 ? 26 : 11));
-  const perWhorl = detail > 0.5 ? 5 : 4;
+  const perWhorl = detail > 0.5 ? 7 : 4;
   let turn = random() * 6.28;
-  for (let h = crownBase; h < H * 0.9; h += step * (0.8 + 0.4 * random())) {
+  for (let h = crownBase; h < H * 0.78; h += step * (0.8 + 0.4 * random())) {
     const t = (h - crownBase) / (H - crownBase);
     const at = [x + lean[0] * h * h / H, y + h, z + lean[1] * h * h / H];
-    const reach = radius * Math.pow(1 - t, 0.92) * (0.85 + 0.3 * random()) + 0.25;
+    const reach = radius * Math.pow(1 - t, 1.2) * (0.85 + 0.3 * random()) + 0.15;
     turn += 2.39996;
     for (let b = 0; b < perWhorl; b++) {
       const a = turn + b * Math.PI * 2 / perWhorl + (random() - 0.5) * 0.5;
@@ -276,18 +282,14 @@ function spruce(wood, mesh, material, site, random, detail) {
         // Two cards in a shallow V give the bough thickness from any side.
         for (const roll of [-0.5, 0.5]) {
           const side = normalize(add(scale(flat, Math.cos(roll)), scale(cross(axis, flat), Math.sin(roll))));
-          card(mesh, material, at, axis, side, length, length * 0.8, 0, shade, lying, at, droop);
+          card(mesh, material, at, axis, side, length, length * 0.58, 0, shade, lying, at, droop);
         }
       } else {
         card(mesh, material, at, axis, flat, length, length * 0.7, 0, shade, lying, at, droop);
       }
     }
   }
-  // Leader: crossed upright cards.
-  const top = [x + lean[0] * H, y + H * 0.8, z + lean[1] * H];
-  for (const a of [0, Math.PI / 2]) {
-    card(mesh, material, top, [0, 1, 0], [Math.cos(a), 0, Math.sin(a)], H * 0.2, H * 0.09, 0, 1, snow * 0.3, top);
-  }
+  standing(mesh, material, site, 2, radius * 1.7, random, true);
 }
 
 // Swiss stone pine: irregular, rounded crown of upturned branches ending in tufts.
@@ -317,14 +319,20 @@ function stonePine(wood, mesh, material, site, random, detail) {
       const axis = normalize([dir[0] * Math.cos(pitch), Math.sin(pitch), dir[2] * Math.cos(pitch)]);
       const flat = normalize(cross([0, 1, 0], axis));
       const shade = (0.6 + 0.4 * t) * (0.85 + 0.3 * random());
-      const tuft = add(at, scale(axis, length * 0.35));
-      const rolls = detail > 0.5 ? [-0.7, 0.2, 1.1] : [0.2];
-      for (const roll of rolls) {
-        const side = normalize(add(scale(flat, Math.cos(roll)), scale(cross(axis, flat), Math.sin(roll))));
-        card(mesh, material, tuft, axis, side, length * 0.85, length * 0.8, 1, shade, snow * 0.9, at, length * 0.05);
+      // Two smaller tuft clusters along the branch: no single card is big
+      // enough to read as a sheet.
+      const rolls = detail > 0.5 ? [-0.95, 0.05, 1.05] : [0.2];
+      for (const [from, size, twist] of [[0.3, 0.42, 0], [0.62, 0.4, 0.5]]) {
+        const tuft = add(at, scale(axis, length * from));
+        for (const roll of rolls) {
+          const r = roll + twist;
+          const side = normalize(add(scale(flat, Math.cos(r)), scale(cross(axis, flat), Math.sin(r))));
+          card(mesh, material, tuft, axis, side, length * size, length * size * 0.8, 1, shade, snow * 0.9, at, length * 0.03);
+        }
       }
     }
   }
+  standing(mesh, material, site, 3, radius * 1.6, random, true);
 }
 
 // Dwarf mountain pine: a low mound of stems creeping outward and up.
