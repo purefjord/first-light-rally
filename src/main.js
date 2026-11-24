@@ -1,7 +1,7 @@
 import { RallyAudio } from './audio.js';
-import { Cameras, listener } from './cameras.js';
+import { Cameras, listener, wetMirrorPlane } from './cameras.js';
 import { createCar as createModel } from './car.js';
-import { COURSE_LENGTH, SECTOR_NAMES, SECTORS, contact } from './course.js';
+import { COURSE_LENGTH, SECTOR_NAMES, SECTORS, contact, smooth as smoothStep } from './course.js';
 import { buildEnvironment } from './environment.js';
 import { FrameBudget } from './frame-budget.js';
 import { ControllerRumble } from './haptics.js';
@@ -724,7 +724,8 @@ function initialize() {
     const pausedPhase = phase === 'paused' || (phase === 'settings' && settingsPhase === 'paused');
     const cameraPhase = pausedPhase ? resumePhase : phase === 'settings' ? 'gate' : phase;
     const inspecting = phase === 'inspection';
-    scene = inspecting ? inspection.scene(pose) :
+    if (phase === 'photo') scene = photoScene(pose);
+    else scene = inspecting ? inspection.scene(pose) :
       cameras.get(pose, cameraPhase, pausedPhase || (phase === 'replay' && replayPaused) ? 0 : dt);
     const adaptive = preferences.quality === 'adaptive' && scaleOverride === null;
     if (adaptive) {
@@ -736,6 +737,7 @@ function initialize() {
     scene.reflections = effects;
     scene.materialDetail = effects || inspecting;
     scene.vehicle = pose;
+    if (phase === 'photo') photoFrames++;
     const still = inspecting && !inspectionDrag && !currentPad && !capture;
     const cameraKey = still ? scene.eye.join(',') + '|' + scene.target.join(',') + '|' +
       scene.fov + '|' + ui.world.clientWidth + 'x' + ui.world.clientHeight : '';
@@ -831,6 +833,39 @@ function initialize() {
     return blob;
   }
 
+  // Look-development photo mode (QA only): a settled car at a fixed stage
+  // position, framed by one of the real camera rigs or an explicit camera.
+  // Every comparison between builds uses exactly the same frame.
+  let photoShot = null;
+  let photoFrames = 0;
+  function photo({ s = 0, offset = 0, view = 'chase', eye, target, fov, settle = 1.5, at, height, side } = {}) {
+    resetCar(car, s, offset);
+    const hold = { steer: 0, throttle: 0, brake: 1, handbrake: 1, keyboard: true };
+    for (let step = 0; step < Math.round(settle / STEP); step++) stepCar(car, hold, STEP);
+    previous = copyPose(car);
+    displayed = previous;
+    spray.clear();
+    cameras.reset();
+    photoShot = { view, eye, target, fov, at, height, side };
+    photoFrames = 0;
+    enter('photo');
+    return copyPose(car);
+  }
+  function photoScene(pose) {
+    const { view, eye, target, fov, at, height, side } = photoShot;
+    let shot;
+    if (view === 'cockpit') shot = cameras.cockpit(pose);
+    else if (view === 'hero') shot = cameras.hero(pose, 0);
+    else if (view === 'finish') shot = cameras.finish(pose);
+    else if (view === 'trackside') shot = cameras.trackside(pose, at ?? pose.s + 25, side ?? 6, height ?? 1.1, 'TRACKSIDE', fov ?? .72);
+    else shot = cameras.chase(pose);
+    shot = { ...shot, ...(eye ? { eye } : {}), ...(target ? { target } : {}), ...(fov ? { fov } : {}) };
+    shot.fog = smoothStep(1770, 2130, pose.s) * (1 - smoothStep(2380, 2550, pose.s));
+    shot.fogCeiling = 100;
+    shot.waterPlane = shot.cockpit ? undefined : wetMirrorPlane(pose);
+    return shot;
+  }
+
   function rendererInfo() {
     const gl = renderer.gl;
     const debug = gl.getExtension('WEBGL_debug_renderer_info');
@@ -859,6 +894,7 @@ function initialize() {
         return Array.from({ length: Math.min(frameCapacity, frameIndex) }, (_, index) => intervals[(consecutive + index) % frameCapacity]);
       },
       clearFrameTimes: () => { frameIndex = 0; intervals.length = 0; },
+      photo, photoFrames: () => photoFrames,
       startCapture, stopCapture
     });
   }

@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Deterministic look-dev stations: the same frames every build, for before/after.
+
+    uv run --with playwright --with pillow python tools/lookdev.py OUT_DIR [--only name,name] [--frames 48]
+
+Needs the server running (node tools/serve.mjs). Uses the page's QA photo mode:
+the car is placed and settled at a stage distance and framed by a real camera
+rig (or an explicit trackside camera). Writes full-size PNGs, 960px JPEGs and
+a contact sheet (sheet.jpg). Prints per-station timing and any page errors.
+"""
+import argparse
+import json
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+STATIONS = [
+    ("gate",        dict(s=-5, view="hero")),
+    ("ridge",       dict(s=40, view="chase")),
+    ("sweeper",     dict(s=228, view="trackside", at=242, side=-6.5, height=1.15, fov=.66)),
+    ("crest",       dict(s=470, view="chase")),
+    ("gallery",     dict(s=606, view="chase")),
+    ("gallery-cab", dict(s=640, view="cockpit")),
+    ("meltwater",   dict(s=748, offset=1.6, view="trackside", at=756, side=-5.2, height=.9, fov=.81)),
+    ("three-qtr",   dict(s=200, view="finish")),
+    ("forest",      dict(s=1500, view="chase")),
+    ("cab-open",    dict(s=1150, view="cockpit")),
+    ("mist",        dict(s=2050, view="chase")),
+    ("fence",       dict(s=2508, view="trackside", at=2520, side=6.3, height=1.22, fov=.72)),
+    ("hairpin",     dict(s=2700, view="chase")),
+    ("finish",      dict(s=2985, view="trackside", at=3012, side=-6.3, height=1.35, fov=.75)),
+]
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("out", type=Path)
+    ap.add_argument("--url", default="http://127.0.0.1:4173/first-light-rally/?qa")
+    ap.add_argument("--only", default="")
+    ap.add_argument("--frames", type=int, default=48, help="frames to render before capture (TAA convergence)")
+    ap.add_argument("--width", type=int, default=1920)
+    ap.add_argument("--height", type=int, default=1080)
+    ap.add_argument("--channel", default="chrome")
+    args = ap.parse_args()
+    out = args.out
+    out.mkdir(parents=True, exist_ok=True)
+    wanted = set(filter(None, args.only.split(",")))
+    stations = [s for s in STATIONS if not wanted or s[0] in wanted]
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True, channel=args.channel,
+                                     args=["--use-angle=d3d11", "--enable-gpu", "--ignore-gpu-blocklist"])
+        page = browser.new_page(viewport={"width": args.width, "height": args.height}, device_scale_factor=1)
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.on("console", lambda m: m.type == "error" and "favicon" not in m.text and "404" not in m.text and errors.append(m.text))
+        page.goto(args.url)
+        page.wait_for_function("window.__firstLight?.snapshot().phase === 'gate'", timeout=30000)
+        print(json.dumps(page.evaluate("window.__firstLight.renderer()")), flush=True)
+        shots = []
+        for name, params in stations:
+            page.evaluate("p => window.__firstLight.photo(p)", params)
+            page.wait_for_function("n => window.__firstLight.photoFrames() >= n", arg=args.frames, timeout=60000)
+            path = out / f"{name}.png"
+            page.screenshot(path=str(path))
+            shots.append((name, path))
+            print(name, flush=True)
+        browser.close()
+    try:
+        from PIL import Image, ImageDraw
+        thumbs = []
+        for name, path in shots:
+            im = Image.open(path).convert("RGB")
+            im.resize((960, 540), Image.LANCZOS).save(out / f"{name}.jpg", quality=86)
+            t = im.resize((640, 360), Image.LANCZOS)
+            ImageDraw.Draw(t).text((8, 6), name, fill=(255, 120, 70))
+            thumbs.append(t)
+        cols = 3
+        rows = (len(thumbs) + cols - 1) // cols
+        sheet = Image.new("RGB", (cols * 640, rows * 360), (12, 12, 12))
+        for i, t in enumerate(thumbs):
+            sheet.paste(t, ((i % cols) * 640, (i // cols) * 360))
+        sheet.save(out / "sheet.jpg", quality=84)
+    except ImportError:
+        pass
+    print(json.dumps({"errors": errors}))
+    if errors:
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()
