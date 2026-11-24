@@ -7,13 +7,14 @@ import { Atmosphere, atmosphereGLSL, atmosphereUniforms } from './atmosphere.js'
 import { EnvironmentProbe, PROBE_UNIT } from './probe.js';
 import { Clouds } from './clouds.js';
 import { terrainDepthVertex, terrainFieldsGLSL, terrainUniforms, terrainVertex } from './terrain.js';
+import { SPRAY_UNIT, foliageAlphaGLSL, foliageDepthFragment, foliageDepthVertex, foliageUniforms } from './forest.js';
 
 // The world uses metres, +Y up and +Z forward. Material IDs are shared by the
 // stage and car builders so geometry can stay independent of the renderer.
 export const MAT = Object.freeze({
   DIFFUSE: 0, ROAD: 1, WET: 2, SNOW: 3, ROCK: 4, METAL: 5, GLASS: 6,
   EMISSIVE: 7, RUBBER: 8, TREE: 9, CONCRETE: 10, DECAL: 11, PAINT: 12,
-  SHADOW: 13, TERRAIN: 14, MIRROR: 15, LENS: 16, LEATHER: 17, TIRE: 18
+  SHADOW: 13, TERRAIN: 14, MIRROR: 15, LENS: 16, LEATHER: 17, TIRE: 18, FOLIAGE: 19
 });
 
 const STRIDE = 11;
@@ -587,6 +588,9 @@ in vec4 previousClip;
 // One material: the other branches fold away at compile time.
 const int mat = 14;
 const float vehicle = 0.0;
+#elif defined(FOLIAGE)
+const int mat = 19;
+const float vehicle = 0.0;
 #else
 flat in int mat;
 flat in float vehicle;
@@ -625,6 +629,9 @@ layout(location=1) out vec4 motion;
 ${atmosphere}
 ${materialFields}
 ${terrainFieldsGLSL}
+#ifdef FOLIAGE
+${foliageAlphaGLSL}
+#endif
 ${output}
 
 vec2 galleryLighting() {
@@ -883,6 +890,11 @@ void main() {
   vec3 view = toEye / max(0.001, distanceToEye);
   vec3 n = normalize(norm);
   vec3 geometryNormal = n;
+#ifdef FOLIAGE
+  // Same hashed test as the depth prepass, so the depth-equal pass agrees.
+  if (foliageCut(tint.xy)) discard;
+  vec4 spray = texture(sprayMap, tint.xy);
+#endif
 #ifdef TERRAIN_MAP
   Ground ground = terrainGround(world);
   n = ground.normal;
@@ -908,9 +920,16 @@ void main() {
   // Light scatters inside snow: its terminator is soft, not a hard n.l edge.
   direct = mix(direct, max(0.0, (dot(n, sun) + 0.28) / 1.28), ground.snow);
 #endif
+#ifdef FOLIAGE
+  // A crown is a cloud of needles: light wraps around it.
+  direct = max(0.0, (dot(n, sun) + 0.45) / 1.45);
+#endif
   vec2 portal = galleryLighting();
   float gallery = portal.x;
   float receiver = max(0.0, dot(geometryNormal, sun));
+#ifdef FOLIAGE
+  receiver = max(receiver, 0.25);   // always shadow-test the far side of a crown
+#endif
   float visibility = receiver > 0.03 ? sunVisibility(receiver) : 1.0;
   float terrainSun = mix(mountainShade, 1.0, smoothstep(36.0, 175.0, distanceToEye));
   float sunlit = min(gallery, mix(0.038, 1.0, visibility) * terrainSun);
@@ -932,6 +951,14 @@ void main() {
   float fresnel = fifth(1.0 - incidence);
   vec3 specular = vec3(0.0);
   float alpha = tint.a;
+#ifdef FOLIAGE
+  // Vertex colour is (atlas u, atlas v, shade, snow). Snow lies on the upper,
+  // outer needles; inner needles are shadowed by the spray itself.
+  float lying = clamp(tint.w * smoothstep(0.15, 0.75, n.y) * (0.4 + 0.8 * spray.b) * (1.0 - 0.5 * spray.g), 0.0, 1.0);
+  base = mix(vec3(0.020, 0.035, 0.022) * tint.z * spray.g * (0.75 + 0.5 * spray.b),
+    vec3(0.72, 0.75, 0.79), lying);
+  alpha = 1.0;
+#endif
 
   if (mat == 1 || mat == 2) {
     vec2 road = world.xz;
@@ -1007,6 +1034,12 @@ void main() {
       }
 #endif
     }
+#ifdef FOLIAGE
+  } else if (mat == 19) {
+    // Low sun behind a crown shines through the needle tips.
+    float behind = pow(max(0.0, dot(-view, sun)), 4.0);
+    specular += base * directSunlight() * warmLight * behind * (1.0 - lying) * 2.2 * (1.0 - spray.g * 0.5);
+#endif
   } else if (mat == 14) {
 #ifdef TERRAIN_MAP
     float grain = filteredGrain(world.xz + world.y * vec2(0.31, 0.86), 21.0);
@@ -1326,6 +1359,7 @@ export class Renderer {
     this.transparent = [];
     this.opaque = [];
     this.distant = [];
+    this.foliage = [];
     this.horizon = new Float32Array(HORIZON_SAMPLES);
     this.horizonTarget = new Float32Array(HORIZON_SAMPLES);
     this.horizonPosition = null;
@@ -1339,6 +1373,33 @@ export class Renderer {
     gl.enable(gl.DEPTH_TEST);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     if (this.reflectionProbe?.available) this.reflectionProbe.bind();
+  }
+
+  // Alpha-tested branch cards (forest.js): their own colour program (the mesh
+  // shader folded to MAT.FOLIAGE) and a depth program for prepass and shadows.
+  attachForest(sprays) {
+    const { gl } = this;
+    this.sprays = sprays;
+    gl.activeTexture(gl.TEXTURE0 + SPRAY_UNIT);
+    gl.bindTexture(gl.TEXTURE_2D, sprays);
+    gl.activeTexture(gl.TEXTURE0);
+    const folded = this.variant(meshFragment).replace('#version 300 es', '#version 300 es\n#define FOLIAGE');
+    this.foliageShader = program(gl, this.variant(meshVertex), folded, [...MESH_UNIFORMS, ...foliageUniforms]);
+    this.foliageDepth = program(gl, foliageDepthVertex, foliageDepthFragment, ['mvp', 'model', ...foliageUniforms]);
+  }
+
+  drawFoliageDepth(entries, mvp, alphaFrame) {
+    const { gl } = this;
+    const u = this.foliageDepth.uniforms;
+    gl.useProgram(this.foliageDepth.program);
+    gl.uniformMatrix4fv(u.mvp, false, mvp);
+    gl.uniformMatrix4fv(u.model, false, IDENTITY);
+    gl.uniform1i(u.sprayMap, SPRAY_UNIT);
+    gl.uniform1f(u.alphaFrame, alphaFrame);
+    for (const { mesh } of entries) {
+      gl.bindVertexArray(mesh.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+    }
   }
 
   attachTerrain(terrain) {
@@ -1534,6 +1595,7 @@ export class Renderer {
     const uniforms = shadowMap.shader.uniforms;
     gl.uniformMatrix4fv(uniforms.lightMvp, false, light.matrix);
     let lastModel;
+    const needles = [];
     for (const entry of drawables) {
       const mesh = entry.mesh ?? entry;
       if (!mesh.count || entry.transparent || entry.noShadow || (camera.cockpit && entry.model)) continue;
@@ -1543,6 +1605,10 @@ export class Renderer {
       if (Math.abs(dot(light.right, center) - light.x) > radius + projected(light.right) ||
           Math.abs(dot(light.up, center) - light.y) > radius + projected(light.up) ||
           Math.abs(dot(light.forward, center) - light.depth) > light.reach + projected(light.forward)) continue;
+      if (entry.foliage) {
+        needles.push(entry);
+        continue;
+      }
       if (model !== lastModel) {
         gl.uniformMatrix4fv(uniforms.model, false, model);
         lastModel = model;
@@ -1550,6 +1616,7 @@ export class Renderer {
       gl.bindVertexArray(mesh.vao);
       gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
     }
+    if (needles.length) this.drawFoliageDepth(needles, light.matrix, -1);
     if (this.terrain) {
       // Same LOD as the eye's view so receivers match their own shadow casters.
       gl.useProgram(this.terrainDepth.program);
@@ -1590,7 +1657,7 @@ export class Renderer {
     this.atmosphere.apply(scenery, center[1]);
     for (const entry of drawables) {
       const mesh = entry.mesh ?? entry;
-      if (!mesh.count || entry.model || entry.transparent) continue;
+      if (!mesh.count || entry.model || entry.transparent || entry.foliage) continue;
       gl.bindVertexArray(mesh.vao);
       gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
     }
@@ -1707,6 +1774,8 @@ export class Renderer {
     this.transparent.length = 0;
     this.opaque.length = 0;
     this.distant.length = 0;
+    this.foliage.length = 0;
+    const alphaFrame = this.frameIndex = ((this.frameIndex ?? 0) + 1) % 64;
     const horizontalMargin = Math.hypot(1, tanWide);
     const verticalMargin = Math.hypot(1, tanHalf);
     const planes = [
@@ -1775,7 +1844,8 @@ export class Renderer {
         if (Math.abs(dot(relative, up)) > depth * tanHalf + extent * verticalMargin) continue;
       }
       const light = entry.light ?? (isStatic ? 1 : camera.galleryLight ?? 1);
-      if (entry.transparent) this.transparent.push({ mesh, model, light, depth, previous });
+      if (entry.foliage) this.foliage.push({ mesh, depth: depth - extent });
+      else if (entry.transparent) this.transparent.push({ mesh, model, light, depth, previous });
       else if (entry.farTerrain && isStatic) this.distant.push({ mesh, depth: depth - extent });
       else this.opaque.push({ mesh, model, light, depth: depth - extent, previous });
     }
@@ -1807,6 +1877,7 @@ export class Renderer {
         gl.uniformMatrix4fv(this.terrainDepth.uniforms.mvp, false, vpJittered);
         this.terrain.draw(this.terrainDepth.uniforms, eye, 1, visible);
       }
+      if (this.foliage.length) this.drawFoliageDepth(this.foliage, vpJittered, alphaFrame);
       post.occlusion([tanWide, tanHalf, near, far]);
       post.sceneOutputs(true);
       gl.depthFunc(gl.LEQUAL);
@@ -1825,6 +1896,21 @@ export class Renderer {
       gl.uniformMatrix4fv(u.previous, false, previousVP);
       gl.uniform1f(u.exposure, 1);
       this.terrain.draw(u, eye, 1, visible);
+    }
+    if (this.foliage.length) {
+      const u = this.foliageShader.uniforms;
+      gl.useProgram(this.foliageShader.program);
+      sceneUniforms(u, false);
+      gl.uniformMatrix4fv(u.model, false, IDENTITY);
+      gl.uniformMatrix4fv(u.previous, false, previousVP);
+      gl.uniform1f(u.exposure, 1);
+      gl.uniform1i(u.sprayMap, SPRAY_UNIT);
+      gl.uniform1f(u.alphaFrame, alphaFrame);
+      this.foliage.sort((a, b) => a.depth - b.depth);
+      for (const { mesh } of this.foliage) {
+        gl.bindVertexArray(mesh.vao);
+        gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+      }
     }
 
     if (this.distant.length) {

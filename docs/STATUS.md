@@ -19,6 +19,14 @@ Plan: `docs/PLAN.md`. Before/after frames: `docs/shots/{v1.5,m1,m2,m3,m3b}/` (m2
   on snow, dry grass below ~300 m where wind strips gentle slopes, valley-floor dunes filled with
   drift (bake, judged at 48 m), erosion allowed on road cuts >10 m above the road and >14 m out.
 
+- **2026-11-25** — M4a treeline vegetation (): user asked about the altitude; stage
+  is 2,145 → 1,935 m, at the Alpine treeline, so M4 was rescoped from a mass forest to a sparse
+  Kampfzone: ~1,080 spruce + 490 stone pine in groups thinning out by ~2,200 m, ~800 dwarf-pine
+  thickets above. Branch cards with a GPU-painted needle atlas (4 tiles: spruce spray, pine tuft,
+  spruce/pine silhouettes), hashed alpha test shared by prepass/main (TAA softens it), 0.5 test in
+  shadows. Near trees (<75 m from road) are full branch structures; far ones are crossed silhouette
+  cards + a horizontal crown card (otherwise invisible from above). Old cones = no-float fallback.
+
 ## NEXT STEPS
 1. Start the server (from the project folder): `node tools/build.mjs; node tools/serve.mjs`
    → http://127.0.0.1:4173/first-light-rally/ (add `?qa` for the QA API).

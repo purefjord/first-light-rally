@@ -1,5 +1,6 @@
 import { MeshBuilder, MAT } from './renderer.js';
 import { Terrain } from './terrain.js';
+import { bakeSprays, growTree } from './forest.js';
 import {
   COURSE_MIN, COURSE_MAX, COURSE_LENGTH, ROAD_HALF_WIDTH, GALLERY, WET, FENCE, SECTORS,
   ROAD_JOINTS, DRAIN_GRATES, sample, samples, wetEdge, roadHeight, roadPoint, roadJointS, smooth,
@@ -1264,6 +1265,64 @@ function distantConifer(mesh, x, y, z, height, random) {
   }
 }
 
+// Treeline vegetation on the baked ground (forest.js). Every 7 m cell draws the
+// same number of random values, so placement does not shift when rules change.
+export function forestSites() {
+  const random = seeded(918273);
+  const sites = [];
+  for (let z0 = CLOSE_LAND.back + 3; z0 < CLOSE_LAND.front - 10; z0 += 7) {
+    for (let x0 = CLOSE_LAND.left + 3; x0 < CLOSE_LAND.right - 10; x0 += 7) {
+      const x = x0 + random() * 6, z = z0 + random() * 6;
+      const [r1, r2, r3, r4, r5] = [random(), random(), random(), random(), random()];
+      const near = nearestRoad(x, z);
+      if (near.distance < 9.5) continue;
+      const viewT = z / fenceView.z;
+      if (viewT > 0 && viewT < 1 && Math.abs(x - viewT * fenceView.x) < 27) continue;
+      const y = groundHeight(x, z);
+      const slope = Math.hypot(groundHeight(x + 2.5, z) - groundHeight(x - 2.5, z),
+        groundHeight(x, z + 2.5) - groundHeight(x, z - 2.5)) / 5;
+      // Altitude with a ragged edge: the treeline follows sheltered ground.
+      const alt = y + 40 * noise(x * .006 + 3, z * .006 - 8);
+      const group = noise(x * .011, z * .014) + .45 * noise(x * .041 - 2, z * .037 + 5);
+      const stunt = smooth(60, 300, alt);
+      const tree = smooth(-.2, .75, group) * (1 - smooth(110, 300, alt)) *
+        (1 - smooth(.6, .9, slope)) * .3;
+      const common = { x, y, z, distance: near.distance, snow: .3 + .35 * smooth(0, 250, alt), seed: r5 };
+      if (r1 < tree) {
+        sites.push({ ...common, kind: r3 < .72 - .3 * stunt ? 'spruce' : 'pine',
+          height: (13 - 9.5 * stunt) * (.55 + .6 * r2), flag: .15 + stunt * (.5 + .5 * r4) });
+        continue;
+      }
+      const thicket = smooth(-.2, .7, noise(x * .023 + 7, z * .02 - 1)) * smooth(40, 170, alt) *
+        (1 - smooth(360, 470, alt)) * (1 - smooth(.7, 1.05, slope)) * .32;
+      if (r4 < thicket) sites.push({ ...common, kind: 'mugo', height: .7 + 1.3 * r2, flag: 0, snow: .6 });
+    }
+  }
+  return sites;
+}
+
+function makeForest(renderer, drawables) {
+  const CHUNK = 96;
+  const chunks = new Map();
+  for (const site of forestSites()) {
+    const id = key(Math.floor(site.x / CHUNK), Math.floor(site.z / CHUNK));
+    if (!chunks.has(id)) chunks.set(id, []);
+    chunks.get(id).push(site);
+  }
+  for (const sites of chunks.values()) {
+    const wood = new MeshBuilder(), needles = new MeshBuilder();
+    let shadow = false;
+    for (const site of sites) {
+      growTree(wood, needles, MAT.FOLIAGE, site, seeded((site.seed * 4294967296) >>> 0), site.distance < 75 ? 1 : 0);
+      if (site.distance < 60) shadow = true;
+    }
+    if (wood.vertices.length) add(renderer, drawables, wood, undefined, !shadow);
+    if (needles.vertices.length) {
+      drawables.push({ mesh: renderer.upload(needles.build()), foliage: true, noShadow: !shadow });
+    }
+  }
+}
+
 function makeTrees(renderer, drawables) {
   const random = seeded(650673);
   for (let blockZ = -144; blockZ < 1200; blockZ += 144) {
@@ -1376,6 +1435,7 @@ export function buildEnvironment(renderer) {
     const terrain = new Terrain(renderer.gl, renderer.compile, { summits, corridor });
     const t2 = now();
     renderer.attachTerrain(terrain);
+    renderer.attachForest(bakeSprays(renderer.gl, renderer.compile));
     terrain.timing = { corridor: t1 - t0, bake: t2 - t1, compile: now() - t2 };
     groundHeight = (x, z) => terrain.heightAt(x, z);
     bakedGround = true;
@@ -1390,7 +1450,8 @@ export function buildEnvironment(renderer) {
   fence(renderer, drawables);
   roadside(renderer, drawables);
   const tTrees = now();
-  makeTrees(renderer, drawables);
+  if (bakedGround) makeForest(renderer, drawables);
+  else makeTrees(renderer, drawables);
   if (renderer.terrain) renderer.terrain.timing.trees = now() - tTrees;
   if (!bakedGround) makeLand(renderer, drawables);
   renderer.mountainHeight = mountainHeight;

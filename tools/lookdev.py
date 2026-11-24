@@ -52,11 +52,16 @@ def main():
     ap.add_argument("--clouds", default="", help='JSON cloud settings, e.g. {"coverage":0.8}')
     ap.add_argument("--debug", type=lambda s: [int(v) for v in s.split(",")], default=[],
                     help="also capture debug views: 1 motion, 2 AO, 3 probe panorama, 4 probe mip 3")
+    ap.add_argument("--view", action="append", default=[],
+                    help='ad-hoc station NAME=JSON photo params (repeatable); with only --view, '
+                         'no built-in stations run, e.g. --view tree=\'{"s":1500,"eye":[0,1,0],"target":[1,1,0]}\'')
     args = ap.parse_args()
     out = args.out
     out.mkdir(parents=True, exist_ok=True)
     wanted = set(filter(None, args.only.split(",")))
-    stations = [s for s in STATIONS if not wanted or s[0] in wanted]
+    extra = [(v.split("=", 1)[0], json.loads(v.split("=", 1)[1])) for v in args.view]
+    stations = [] if extra and not wanted else [s for s in STATIONS if not wanted or s[0] in wanted]
+    stations += extra
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True, channel=args.channel,
                                      args=["--use-angle=d3d11", "--enable-gpu", "--ignore-gpu-blocklist"])
