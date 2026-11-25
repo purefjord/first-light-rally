@@ -1,5 +1,7 @@
 // Records the fixed-step QA run as a 60 Hz pose trace for tools/audio-lab.py.
-//   node tools/audio-trace.mjs OUT.json [dry|wet|wide] [--from S] [--seconds N]
+//   node tools/audio-trace.mjs OUT.json [dry|wet|wide] [--from S] [--seconds N] [--flat]
+// --flat: the QA driver steers, but the throttle is flat out wherever it is not braking and it
+// brakes harder: full-throttle pulls through the gears and hard lifts, as a player drives.
 // Each frame carries the fields src/acoustics.js reads, plus a chase-camera listener.
 import { writeFileSync } from 'node:fs';
 import { sample } from '../src/course.js';
@@ -16,6 +18,7 @@ const option = (name, fallback) => {
 };
 const from = option('--from', -Infinity);
 const seconds = option('--seconds', 240);
+const flat = args.includes('--flat');
 if (!out) throw new Error('usage: node tools/audio-trace.mjs OUT.json [line] [--from S] [--seconds N]');
 
 const round = (value, places = 4) => typeof value === 'number' ? Number(value.toFixed(places)) : value;
@@ -35,6 +38,7 @@ let started = null;
 for (let i = 0; i < 240 / STEP; i++) {
   if (i % stepsPerFrame === 0) {
     input = drive(car, line, sample);
+    if (flat) input = { ...input, throttle: input.brake > .04 ? 0 : 1, brake: Math.min(1, input.brake * 2.6) };
     if (started === null && car.s >= from) started = i;
     if (started !== null) {
       const sin = Math.sin(car.heading), cos = Math.cos(car.heading);
