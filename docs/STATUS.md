@@ -1,17 +1,16 @@
 # Status
 
-**State (2026-11-25, night): M0–M4 done; M5 road mostly done; M6 car done (grime, lamps,
-brakes, wing, driver, paint, glowing rotors); M7 FX mostly done (exhaust steam, lens flare,
-replay DoF, road vibration); M9 mostly done (lazy shader linking: cold start 5.85 → 5.1 s, warm
-1.3 s; README/RENDERING/VALIDATION/CREDITS rewritten for 2.0; tagged v2.0-rc1). Open: M8 sound
-(needs the user's ears) and the user's verdict on the look → then tag v2.0. M10 rally kit
-(user-requested 2026-11-25): M10 done (M10f–g crew rework after user feedback). **v2.0 tagged 2026-11-25**: user said the car
-looks good and to assume the engine is good until they can listen. Post-2.0: snow contact sound
-and snow ruts done (2026-11-25).**
-603 KB / 1,400 KB. Tests green (qa-sim, qa-dynamics, node --test 10/10, qa-production),
-run times bit-identical (1:52.993 / 1:53.736 / 1:53.636). Whole frame 4.8 ms GPU median
-(p95 5.3) at 1080p on the Arc B580 (headless runs vary ±0.5 ms). Page ready ~4.7 s (was 2.55 s before M3: ~1.1 s shader compile, ~0.4 s trees +
-rocks, ~0.45 s terrain bake) — close to the 5 s budget; M9 must claw it back (parallel compile).
+**State (2026-11-25, handoff): v2.0 tagged; everything after it is post-2.0 polish, all committed.
+M0-M10 done. Post-2.0 this session: snow sound/ruts/roost, spindrift, headlight beams, glass
+grime, steep-face snow, crew seams + visor fix, road-edge teeth, stone pines, roadside stones,
+sun-through-cloud fix + volumetric cloud lighting, reflection probe with real clouds at 256 px,
+car realism research (`docs/research/car-realism-2026-11-25.md`, nothing acted on yet).
+**Next task: M11 body proportions** (user: the car "looks a bit like a toy"; see PLAN M11 and
+NEXT STEPS 3). dist 735 KB / 1,400 KB. Tests green at handoff: qa-sim times bit-identical
+(1:52.993 / 1:53.736 / 1:53.636), `node --test` 17/17, qa-production OK. GPU ~4.87 ms median
+(1080p, Arc B580, `?scale=1`). **Cold start ~4.95-5.05 s vs the 5 s budget** (link times add up
+serially on this machine; every inlined noise/density call costs ~30-80 ms).
+Owed by the user: ear verdict on the engine pack; verdict on trees and the M5 road.**
 Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b,m5c,m6a,m6b,m6c,m6d,m6f,m7a,m7b}/` (m2 = before M3).
 
 ## Session log
@@ -460,6 +459,15 @@ Perf: `uv run --with playwright python tools/shots.py <out> --skip-intro --stop 
 - In lookdev init scripts, wrap qa-driver.mjs in its own `{ }` block (it redeclares course helpers).
 - The dev server on :4173 may already be running from an earlier session (EADDRINUSE on start is
   harmless). The user plays it via `Start-Process "http://127.0.0.1:4173/first-light-rally/"`.
+
+- `half` is reserved in GLSL ES too (a local named `half` made the spray-atlas shader fail and
+  the page hang at load). Check the console with a small Playwright script when lookdev times out.
+- Don't name a class method like an existing property (`Clouds.march` is the shader program).
+- Splitting the main mesh shader into variants made cold start worse (+0.36 s): ANGLE links
+  serially here. Shrink the shader instead; ablate with `shader-cost.py time` (constant-false
+  branches).
+- Multi-line commit messages: `git commit -F - <<'EOF'` (quoted heredoc), never backticks in
+  `-m "..."`.
 
 Known nits: favicon 404s in console; GTAO slightly noisy on the car under motion; the original
 README/RENDERING/VALIDATION docs overstate v1.5 visuals (rewrite at M9).
