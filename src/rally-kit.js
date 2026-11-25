@@ -272,6 +272,7 @@ function strap(mesh, points, face, width = .05, color = WEBBING) {
 // Body parts are lofts: rounded cross-sections swept along a bone, sized from 50th-percentile adult
 // male anthropometry (seated), not constant tubes with ball joints. The 1980s race suit is
 // two-tone with side stripes and piping, a ribbed waist panel, cuffs, collar and epaulettes.
+const SEAM = "#1b2a3b";
 const SUIT_DARK = "#22354b", STRIPE = "#b3301e", PIPING = "#dcd6c6", RIB = "#283d56";
 
 // Superellipse ring around `center` in the plane (right, front): half-width w, front depth f,
@@ -285,6 +286,9 @@ function ring(center, right, front, w, f, b, n, count, tint, fold = () => 0) {
     p.tint = shade(tint(a), 1 - 2.2 * d);
     return p;
   });
+}
+function rgbHex(rgb) {
+  return "#" + rgb.map(v => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, "0")).join("");
 }
 function shade(hex, k) {
   if (k >= .999) return hex;
@@ -412,6 +416,21 @@ function torso(mesh, cx, level) {
   }
   loft(mesh, rings);
   if (level === "low") return;
+  // Seams, stitched proud of the cloth: front princess seams, back panel seams, and the edges of
+  // the ribbed waist panel. They follow the lofted surface (with its anatomy relief).
+  const seam = points => {
+    const lifted = points.map(p => {
+      const centre = [cx, p[1], torsoRing(p[1])[4]];
+      return add(p, scale(unit([p[0] - centre[0], 0, p[2] - centre[2]]), .0012));
+    });
+    for (let i = 1; i < lifted.length; i++) mesh.tube(lifted[i - 1], lifted[i], .0011, SEAM, MAT.CLOTH, 4);
+  };
+  const rowsAt = (y0, y1) => rings.filter(r => r[0][1] > y0 && r[0][1] < y1);
+  for (const k of [2, 22, 10, 14]) seam(rowsAt(-.02, k === 2 || k === 22 ? .5 : .55).map(r => r[k]));
+  for (const y of [.05, .15]) {
+    const row = rings.reduce((best, r) => Math.abs(r[0][1] - y) < Math.abs(best[0][1] - y) ? r : best);
+    seam([...row.slice(19), ...row.slice(0, 6)]);
+  }
   // Deltoid caps blend the sleeves into the shoulders.
   for (const s of [-1, 1]) mesh.ellipsoid([cx + s * .178, .532, -.392], [.06, .057, .062], 8, 14, 1, SUIT, MAT.CLOTH);
   // Stand-up collar, chest zip, name and maker patches, shoulder epaulettes with buttons.
@@ -543,7 +562,19 @@ export function helmet(mesh, stripe) {
       return shellPoint(mix(h0, h1 + arch, r / rows), a, lift);
     }));
   mesh.grid(port(-.05, .031, 1.22, .0025, 2, 16), "#101112", MAT.RUBBER);
-  mesh.grid(port(-.043, .026, 1.12, .006, 5, 18), "#06080a", MAT.PAINT);   // smoked visor: glossy and dark
+  // Smoked visor, glossy and dark, with the face faintly through it: the Nomex balaclava filling
+  // the port, the skin of its eye slot and the eyes (about a fifth of the light gets through the
+  // tint, and the inside of a helmet is in shade; darker towards the port's edges).
+  const visor = port(-.043, .026, 1.12, .006, 10, 32);
+  visor.forEach((row, r) => row.forEach((p, c) => {
+    const u = c / 32 - .5, v = r / 10;
+    const inside = Math.min(1, Math.min(v, 1 - v) * 4) * Math.min(1, (.5 - Math.abs(u)) * 6);
+    const slot = Math.abs(u) < .29 && v > .36 && v < .78;
+    const eye = Math.hypot((Math.abs(u) - .135) / .075, (v - .56) / .16) < 1;
+    const face = eye ? [10, 9, 9] : slot ? [64, 45, 37] : [58, 57, 55];   // sRGB: ~0.05 linear
+    p.tint = rgbHex([6, 8, 10].map((k, i) => k + (face[i] - k) * inside));
+  }));
+  mesh.grid(visor, p => p.tint, MAT.PAINT, true);
   const lip = port(.026, .03, 1.14, .0085, 1, 18)[0];
   for (let i = 1; i < lip.length; i++) mesh.tube(lip[i - 1], lip[i], .0035, "#0d0e0f", MAT.RUBBER, 5);
   for (const s of [-1, 1]) {
