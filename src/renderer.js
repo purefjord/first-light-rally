@@ -6,6 +6,7 @@ import { PostPipeline } from './post.js';
 import { Atmosphere, atmosphereGLSL, atmosphereUniforms } from './atmosphere.js';
 import { EnvironmentProbe, PROBE_UNIT } from './probe.js';
 import { Clouds } from './clouds.js';
+import { Spindrift } from './spindrift.js';
 import { terrainDepthVertex, terrainFieldsGLSL, terrainUniforms, terrainVertex } from './terrain.js';
 import { SPRAY_UNIT, foliageAlphaGLSL, foliageDepthFragment, foliageDepthVertex, foliageUniforms } from './forest.js';
 
@@ -1750,6 +1751,13 @@ export class Renderer {
     this.terrain = terrain;
   }
 
+  // Powder plumes off the high crests (needs the physical atmosphere for light and haze).
+  attachSpindrift(anchors) {
+    if (!this.atmosphere) return;
+    const spindrift = new Spindrift(this.gl, this.compile, anchors);
+    this.spindrift = spindrift.available ? spindrift : null;
+  }
+
   attribute(attribute, components, stride, offset) {
     const { gl } = this;
     gl.enableVertexAttribArray(attribute);
@@ -2374,6 +2382,10 @@ export class Renderer {
       lastModel = lastLight = lastPrevious = undefined;
       this.transparent.sort((a, b) => b.depth - a.depth);
       for (const entry of this.transparent) draw(entry.mesh, entry.model, entry.light, entry.previous);
+    }
+    if (this.spindrift && camera.spindrift !== false) {
+      gl.enable(gl.BLEND);
+      this.spindrift.draw(vpJittered, eye, sun, this.atmosphere, ((globalThis.performance ?? Date).now() / 1000) % 3600);
     }
     if (particles.length) this.drawParticles(particles, vpJittered, height / (2 * tanHalf));
     gl.depthMask(true);

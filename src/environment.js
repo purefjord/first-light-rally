@@ -2,6 +2,7 @@ import { MeshBuilder, MAT } from './renderer.js';
 import { Terrain } from './terrain.js';
 import { bakeSprays, growTree } from './forest.js';
 import { rock } from './rocks.js';
+import { spindriftAnchors } from './spindrift.js';
 import {
   COURSE_MIN, COURSE_MAX, COURSE_LENGTH, ROAD_HALF_WIDTH, GALLERY, WET, FENCE, SECTORS,
   ROAD_JOINTS, DRAIN_GRATES, sample, samples, wetEdge, roadHeight, roadPoint, roadJointS, smooth,
@@ -1628,6 +1629,8 @@ export function buildEnvironment(renderer) {
     terrain.timing = { corridor: t1 - t0, bake: t2 - t1, compile: now() - t2 };
     groundHeight = (x, z) => terrain.heightAt(x, z);
     bakedGround = true;
+    // Summits lie outside the baked corridor readback: the analytic massif gives their height.
+    renderer.attachSpindrift?.(spindriftAnchors(summits, (x, z) => Math.max(groundHeight(x, z), mountainHeight(x, z))));
   }
   for (let s = COURSE_MIN; s < COURSE_MAX; s += 140) {
     roadSection(renderer, drawables, s, Math.min(s + 140, COURSE_MAX));
