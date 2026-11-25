@@ -101,7 +101,23 @@ export class Cameras {
       this.smoothed = { ...shot, target: mix(this.smoothed.target, shot.target, 1 - Math.exp(-dt * 8.5)) };
     } else if (dt > 0) this.smoothed = shot;
     this.mode = shot.name;
-    const scene = this.smoothed;
+    let scene = this.smoothed;
+    if (!this.reducedMotion && (shot.name === 'CHASE' || scene.cockpit) && phase !== 'gate' && phase !== 'finish') {
+      // Road vibration: phase from stage distance (replays shake identically),
+      // amplitude from speed, harder off the asphalt; the onboard camera is rigid.
+      const speed = Math.min(1, Math.abs(pose.speed || 0) / 45);
+      const rough = pose.wheels?.some(wheel => wheel.surface === 'snow') ? 2.2 : 1;
+      const s = pose.s || 0;
+      const amount = speed * speed * rough * (scene.cockpit ? .0045 : .0065);
+      const v = (Math.sin(s * 2.31) * .6 + Math.sin(s * 3.73 + 1.3) * .4) * amount;
+      const h = (Math.sin(s * 1.77 + .4) * .5 + Math.sin(s * 4.19) * .5) * amount * .5;
+      const shake = [h * Math.cos(pose.heading || 0), v, -h * Math.sin(pose.heading || 0)];
+      scene = { ...scene, eye: scene.eye.map((c, i) => c + shake[i]),
+        target: scene.target.map((c, i) => c + shake[i] * (scene.cockpit ? 3 : .4)) };
+    }
+    if (shot.trackside && phase === 'replay') {
+      scene.focus = Math.hypot(scene.eye[0] - pose.x, scene.eye[1] - pose.y - .18, scene.eye[2] - pose.z);
+    }
     scene.fog = smooth(1770, 2130, pose.s) * (1 - smooth(2380, 2550, pose.s));
     scene.fogCeiling = 100;
     scene.waterPlane = scene.cockpit ? undefined : wetMirrorPlane(pose);

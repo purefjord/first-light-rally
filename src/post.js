@@ -316,6 +316,42 @@ void main() {
 }
 `;
 
+// Depth of field for the replay/trackside lenses: a scatter-as-gather disc over
+// a golden-angle spiral. Circle of confusion ~ aperture * |1 - focus / z|;
+// farther samples may not bleed over a sharper nearer pixel.
+const depthOfField = `${common}
+uniform sampler2D colorMap;
+uniform sampler2D depthMap;
+uniform vec2 texel;
+uniform vec4 lens;      // tanHalf * aspect, tanHalf, near, far
+uniform vec2 focus;     // distance (m), aperture (px of blur at infinity)
+const float MAX_COC = 14.0;
+float viewDepth(float d) {
+  float z = d * 2.0 - 1.0;
+  return 2.0 * lens.z * lens.w / ((lens.w + lens.z) - z * (lens.w - lens.z));
+}
+float coc(float z) { return min(MAX_COC, focus.y * abs(1.0 - focus.x / z)); }
+void main() {
+  float centerZ = viewDepth(texture(depthMap, uv).r);
+  float centerCoc = coc(centerZ);
+  vec3 sum = texture(colorMap, uv).rgb;
+  float total = 1.0;
+  float spin = ign(gl_FragCoord.xy) * 6.2831853;
+  for (int i = 0; i < 40; i++) {
+    float r = sqrt((float(i) + 0.5) / 40.0) * MAX_COC;
+    float a = float(i) * 2.39996323 + spin;
+    vec2 at = uv + vec2(cos(a), sin(a)) * r * texel;
+    float z = viewDepth(texture(depthMap, at).r);
+    float c = coc(z);
+    float reach = z > centerZ ? min(c, centerCoc) : c;
+    float w = clamp(reach - r + 1.0, 0.0, 1.0);
+    sum += texture(colorMap, at).rgb * w;
+    total += w;
+  }
+  result = vec4(sum / total, 1.0);
+}
+`;
+
 // AgX (Sobotka) via Wrensch's fitted polynomial, with an ASC CDL-style look.
 const finalPass = `${common}
 uniform sampler2D colorMap;
@@ -432,6 +468,7 @@ export class PostPipeline {
         aoBlur: make(aoBlur, ['aoMap', 'texel']),
         taa: make(taa, ['current', 'history', 'motion', 'depthMap', 'texel', 'reset']),
         motionBlur: make(motionBlur, ['colorMap', 'motion', 'depthMap', 'texel', 'shutter', 'frame']),
+        depthOfField: make(depthOfField, ['colorMap', 'depthMap', 'texel', 'lens', 'focus']),
         meter: make(meter, ['colorMap']),
         adapt: make(adapt, ['meterMap', 'previous', 'control']),
         bloomDown: make(bloomDown, ['source', 'texel', 'first']),
@@ -520,6 +557,7 @@ export class PostPipeline {
     this.ao = this.target(width, height, gl.R8, gl.RED, gl.UNSIGNED_BYTE, gl.LINEAR);
     this.history = [hdr(width, height), hdr(width, height)];
     this.blurred = hdr(width, height);
+    this.focused = hdr(width, height);
     this.bloom = [];
     let w = width, h = height;
     for (let level = 0; level < BLOOM_LEVELS; level++) {
@@ -528,7 +566,7 @@ export class PostPipeline {
       this.bloom.push(hdr(w, h));
     }
     this.owned = [{ buffer: scene, texture: color }, { texture: motion }, { texture: depth },
-      this.aoRaw, this.ao, ...this.history, this.blurred, ...this.bloom];
+      this.aoRaw, this.ao, ...this.history, this.blurred, this.focused, ...this.bloom];
     this.historyValid = false;
   }
 
@@ -632,6 +670,18 @@ export class PostPipeline {
         gl.uniform1f(u.frame, this.frame % 64);
       });
       resolved = this.blurred;
+    }
+
+    if (this.focus && this.focus.aperture > 0.5) {
+      const input = resolved;
+      this.pass('depthOfField', this.focused, u => {
+        gl.uniform1i(u.colorMap, this.bind('color', UNIT, input.texture));
+        gl.uniform1i(u.depthMap, this.bind('depth', UNIT + 3, this.scene.depth));
+        gl.uniform2fv(u.texel, texel);
+        gl.uniform4fv(u.lens, lens);
+        gl.uniform2f(u.focus, this.focus.distance, this.focus.aperture);
+      });
+      resolved = this.focused;
     }
 
     this.pass('meter', this.meterTarget, u => {

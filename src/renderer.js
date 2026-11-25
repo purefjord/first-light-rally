@@ -2219,7 +2219,12 @@ export class Renderer {
     if (particles.length) this.drawParticles(particles, vpJittered, height / (2 * tanHalf));
     gl.depthMask(true);
     gl.disable(gl.BLEND);
-    if (post) post.finish([tanWide, tanHalf, near, far]);
+    if (post) {
+      // Trackside/replay lenses focus on the car; longer lenses blur more.
+      post.focus = camera.focus ? { distance: camera.focus,
+        aperture: Math.min(22, height * .0026 / Math.max(.08, tanHalf)) } : null;
+      post.finish([tanWide, tanHalf, near, far]);
+    }
     this.previousCamera = { eye: eye.slice(), forward, vp, width, height };
   }
 

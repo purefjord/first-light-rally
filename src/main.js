@@ -870,7 +870,7 @@ function initialize() {
   // Every comparison between builds uses exactly the same frame.
   let photoShot = null;
   let photoFrames = 0;
-  function photo({ s = 0, offset = 0, view = 'chase', eye, target, fov, settle = 1.5, at, height, side, aim, from, heat } = {}) {
+  function photo({ s = 0, offset = 0, view = 'chase', eye, target, fov, settle = 1.5, at, height, side, aim, from, heat, dof } = {}) {
     resetCar(car, s, offset);
     const hold = { steer: 0, throttle: 0, brake: 1, handbrake: 1, keyboard: true };
     for (let step = 0; step < Math.round(settle / STEP); step++) stepCar(car, hold, STEP);
@@ -878,7 +878,7 @@ function initialize() {
     displayed = previous;
     spray.clear(2);
     cameras.reset();
-    photoShot = { view, eye, target, fov, at, height, side, aim, from, heat };
+    photoShot = { view, eye, target, fov, at, height, side, aim, from, heat, dof };
     photoFrames = 0;
     enter('photo');
     return copyPose(car);
@@ -896,6 +896,7 @@ function initialize() {
     else shot = cameras.chase(pose);
     shot = { ...shot, ...(eye ? { eye } : {}), ...(target ? { target } : {}), ...(from ? { eye: local(from) } : {}),
       ...(aim ? { target: local(aim) } : {}), ...(fov ? { fov } : {}) };
+    if (photoShot.dof) shot.focus = Math.hypot(shot.eye[0] - pose.x, shot.eye[1] - pose.y - .18, shot.eye[2] - pose.z);
     shot.fog = smoothStep(1770, 2130, pose.s) * (1 - smoothStep(2380, 2550, pose.s));
     shot.fogCeiling = 100;
     shot.waterPlane = shot.cockpit ? undefined : wetMirrorPlane(pose);
