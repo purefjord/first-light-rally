@@ -294,15 +294,19 @@ function shade(hex, k) {
 // Creases: [t0, t1, count, depth, facing angle] -> pull-in at (a, t).
 function creases(list, a, t) {
   let d = 0;
-  for (const [t0, t1, count, depth, angle] of list) {
+  for (const [t0, t1, count, depth, angle, skew = .9] of list) {
     if (t < t0 || t > t1) continue;
     const facing = Math.max(0, Math.cos(a - angle));
-    d += depth * Math.sin(Math.PI * count * (t - t0) / (t1 - t0)) ** 2 * facing * facing;
+    // Folds run diagonally round the limb (phase skewed with the angle); each one a different depth.
+    const phase = Math.PI * count * (t - t0) / (t1 - t0) + skew * Math.sin(a - angle);
+    const which = Math.floor(phase / Math.PI);
+    const vary = .55 + .45 * Math.abs(Math.sin(which * 2.17 + angle * 3.1));
+    d += depth * vary * Math.sin(phase) ** 2 * facing * facing;
   }
   return d;
 }
 const TAU = Math.PI * 2;
-const loft = (mesh, rings, material = MAT.LEATHER, reverse = false) => mesh.grid(rings, p => p.tint, material, reverse);
+const loft = (mesh, rings, material = MAT.CLOTH, reverse = false) => mesh.grid(rings, p => p.tint, material, reverse);
 
 // A limb from `from` to `to`; profile rows are [t along the bone, half-width, front, back], the
 // cross-section's right axis is kept towards `outward`. tint(a, t) colours the suit.
@@ -349,7 +353,7 @@ export function armMesh(mesh, profile, side = 1) {
 }
 // The elbow is the overlap of the two lofts; a small cap closes the crease without a ball.
 export function elbowMesh(mesh) {
-  mesh.ellipsoid([0, 0, 0], [.036, .036, .036], 6, 12, 1, SUIT, MAT.LEATHER);
+  mesh.ellipsoid([0, 0, 0], [.036, .036, .036], 6, 12, 1, SUIT, MAT.CLOTH);
 }
 
 // Torso rings, seated and slightly reclined: [y, half-width, front, back, centre z, squareness].
@@ -370,9 +374,25 @@ function torsoFront(cx, y, dx = 0) {
   // Point on the suit's front at height y, dx off the centre line (inverse of the ring formula).
   const [, w, f, , z, n] = torsoRing(y);
   const s = Math.min(1, Math.abs(dx) / w) ** (n / 2), c = Math.sqrt(Math.max(0, 1 - s * s));
-  return [cx + dx, y, z + f * c ** (2 / n) + .008];
+  return [cx + dx, y, z + f * c ** (2 / n) + relief(dx, y, true) + .008];
 }
 const clamp01 = x => Math.max(0, Math.min(1, x));
+
+// Anatomy under the suit, as bumps on the front (+) and back (-) of the torso rings:
+// [front or back, x offset, y, x spread, y spread, height].
+const RELIEF = [[1, .074, .405, .052, .05, .016], [1, -.074, .405, .052, .05, .016], [1, 0, .40, .016, .08, -.006],
+  [1, 0, .07, .085, .075, .009], [1, .0, .5, .12, .02, .004], [-1, .085, .42, .048, .075, .012],
+  [-1, -.085, .42, .048, .075, .012], [-1, 0, .25, .014, .3, -.006]];
+function relief(x, y, front) {
+  let d = 0;
+  for (const [f, x0, y0, sx, sy, h] of RELIEF) {
+    if ((f > 0) !== front) continue;
+    d += h * Math.exp(-(((x - x0) / sx) ** 2 + ((y - y0) / sy) ** 2));
+  }
+  // Loose suit fabric between the straps and the lap belt: shallow diagonal drape folds.
+  if (front && y > .12 && y < .34) d += .0045 * Math.sin((x * .8 + (y - .12) * 1.6) * 52) * Math.sin((y - .12) / .22 * Math.PI);
+  return d;
+}
 
 function torso(mesh, cx, level) {
   const count = level === "low" ? 12 : 24;
@@ -386,13 +406,19 @@ function torso(mesh, cx, level) {
     if (y > .05 && y < .15 && Math.cos(a) > -.2) return RIB;            // ribbed stretch waist panel
     return SUIT;
   }, a => (level === "low" ? 0 : creases(belly, a, y))));
+  if (level !== "low") for (const row of rings) for (const p of row) {
+    const front = p[2] > torsoRing(p[1])[4];
+    p[2] += (front ? 1 : -1) * relief(p[0] - cx, p[1], front);
+  }
   loft(mesh, rings);
   if (level === "low") return;
+  // Deltoid caps blend the sleeves into the shoulders.
+  for (const s of [-1, 1]) mesh.ellipsoid([cx + s * .178, .532, -.392], [.06, .057, .062], 8, 14, 1, SUIT, MAT.CLOTH);
   // Stand-up collar, chest zip, name and maker patches, shoulder epaulettes with buttons.
   for (let i = 0; i < 14; i++) {
     const a = i / 14 * TAU, b = (i + 1) / 14 * TAU;
     const collar = t => [cx + Math.sin(t) * .058, .596, -.405 + Math.cos(t) * .057];
-    mesh.tube(collar(a), collar(b), .011, SUIT_DARK, MAT.LEATHER, 6);
+    mesh.tube(collar(a), collar(b), .011, SUIT_DARK, MAT.CLOTH, 6);
   }
   strap(mesh, [.575, .5, .4, .3, .2, .12].map(y => torsoFront(cx, y, .001)), [0, 0, 1], .005, "#141c27");
   const patch = (dx, y, w, h, color) => {
@@ -420,7 +446,7 @@ function legs(mesh, cx, feet, footAxis) {
     const out = [s, 0, 0];
     limb(mesh, hip, knee, out, THIGH, a => sideStripe(a), 14, HIP_CREASE);
     limb(mesh, knee, ankle, out, SHIN, (a, t) => (t > .9 ? SUIT_DARK : sideStripe(a)), 14, ANKLE_BUNCH);
-    mesh.ellipsoid(knee, [.05, .05, .05], 6, 12, 1, SUIT, MAT.LEATHER);
+    mesh.ellipsoid(knee, [.05, .05, .05], 6, 12, 1, SUIT, MAT.CLOTH);
     // Boot: heel to toe along the foot, flat sole underneath, ankle cuff on top.
     const axis = unit(footAxis), up = unit(cross(cross(axis, [0, 1, 0]), axis)).map(v => -v);
     const heel = add(ankle, add(scale(up, -.055), scale(axis, -.045)));
@@ -532,9 +558,138 @@ export function helmet(mesh, stripe) {
   mesh.tube(shellPoint(-.112, .5), add(shellPoint(-.112, .5), [.02, -.05, -.06]), .004, "#111", MAT.RUBBER, 5);
 }
 
+
+// ---- Hands: articulated race gloves -----------------------------------------------------------------
+// 50th-percentile male hand in a glove: phalanx lengths, finger radii and knuckle spacing from
+// anthropometric tables. A grip wraps the fingers round a cylinder (steering rim, book edge): each
+// finger's joints sit on a circle round the cylinder's axis at chord lengths equal to the phalanges.
+// Gloves: coloured back, grey suede palm and finger fronts, gauntlet cuff with a strap.
+const FINGERS = [   // [offset along the knuckle line (thumb side negative), lengths prox/mid/dist, radius]
+  [-.031, .040, .024, .020, .0098], [-.010, .045, .028, .021, .0102],
+  [.011, .042, .027, .021, .0097], [.030, .034, .020, .019, .0088],
+];
+const GLOVE = "#0f1722", SUEDE = "#47433c", STRAP = "#090c10";
+
+// Ring loft along a polyline with radii; frames carried along the path (no twisting), rings at
+// joints mitred between segments. tint(point, ringCentre) colours each vertex.
+function tubePath(mesh, points, radii, tint, reverse, count = 10, steps = 3) {
+  const path = [], rad = [];
+  for (let i = 1; i < points.length; i++) for (let k = i === 1 ? 0 : 1; k <= steps; k++) {
+    path.push(lerp(points[i - 1], points[i], k / steps));
+    rad.push(radii[i - 1] + (radii[i] - radii[i - 1]) * k / steps);
+  }
+  let normal = null;
+  const rings = path.map((c, i) => {
+    const tangent = unit(sub(path[Math.min(path.length - 1, i + 1)], path[Math.max(0, i - 1)]));
+    if (!normal) normal = unit(cross(tangent, Math.abs(tangent[1]) < .9 ? [0, 1, 0] : [1, 0, 0]));
+    normal = unit(sub(normal, scale(tangent, normal[0] * tangent[0] + normal[1] * tangent[1] + normal[2] * tangent[2])));
+    const binormal = cross(tangent, normal);
+    return Array.from({ length: count + 1 }, (_, j) => {
+      const a = j / count * TAU, p = add(c, add(scale(normal, Math.cos(a) * rad[i]), scale(binormal, Math.sin(a) * rad[i])));
+      p.tint = tint(p, c);
+      return p;
+    });
+  });
+  // Rings run normal -> binormal, the opposite way round to ring() whatever the hand's side,
+  // so the grid is always flipped to keep normals outward.
+  void reverse;
+  mesh.grid(rings, p => p.tint, MAT.LEATHER, true);
+}
+
+// A power grip round a thin cylinder (steering rim, book edge). P: point on the cylinder's axis at
+// the middle of the hand; T: axis direction (thumb side to little finger); out, across: unit
+// vectors of the cross-section plane; rho: cylinder radius. The palm lies tangent to the cylinder
+// at angle phiPalm; the fingers run on from the knuckles and wrap round in the +phi direction
+// (PIP, DIP and tip on a circle round the axis, at chord lengths equal to the phalanges), the
+// thumb wraps the other way. The wrist follows from the palm, so the arm reaches for it.
+const PALM_LENGTH = .1, PALM_THICK = .026;
+function gripFrame({ P, out, across, rho, phiPalm }) {
+  const radial = add(scale(out, Math.cos(phiPalm)), scale(across, Math.sin(phiPalm)));
+  const f = add(scale(out, -Math.sin(phiPalm)), scale(across, Math.cos(phiPalm)));   // towards +phi
+  const center = add(P, scale(radial, rho + PALM_THICK * .5));
+  return { radial, f, center, wrist: add(center, scale(f, -PALM_LENGTH * .55)) };
+}
+function grippingHand(mesh, grip) {
+  const { P, T, out, across, rho, phiPalm, thumbSweep = 1 } = grip;
+  const { radial, f, center, wrist } = gripFrame(grip);
+  const onCircle = (s, phi, r) => add(add(P, scale(T, s)), add(scale(out, Math.cos(phi) * r), scale(across, Math.sin(phi) * r)));
+  const toAxis = (p, s) => unit(sub(add(P, scale(T, s)), p));
+  const facing = s => (p, c) => {
+    const n = unit(sub(p, c)), d = toAxis(c, s);
+    return n[0] * d[0] + n[1] * d[1] + n[2] * d[2] > .25 ? SUEDE : GLOVE;
+  };
+  // Palm: a flattened loft from the wrist to the knuckle line, lying on the cylinder; thicker on the
+  // thumb side (thenar pad). up = back of the hand, away from the cylinder.
+  const up = radial, side = unit(T);
+  const PALM = [[0, .028, .016, .012, 0], [.22, .036, .016, .013, .006], [.5, .043, .015, .012, .008],
+    [.8, .046, .013, .011, .003], [1, .045, .012, .010, 0]];
+  const knuckleLine = add(center, scale(f, PALM_LENGTH * .45));
+  const rings = PALM.map(([t, w, top, bottom, thenar]) => {
+    const c = lerp(wrist, knuckleLine, t);
+    return Array.from({ length: 17 }, (_, j) => {
+      const a = j / 16 * TAU, sa = Math.sin(a), ca = Math.cos(a);
+      const e = v => Math.sign(v) * Math.abs(v) ** .7;
+      const bulge = ca < 0 && sa < 0 ? thenar * -sa : 0;
+      const p = add(c, add(scale(side, e(sa) * w), scale(up, ca >= 0 ? e(ca) * top : e(ca) * (bottom + bulge))));
+      p.tint = ca < -.3 ? SUEDE : GLOVE;
+      return p;
+    });
+  });
+  // Outward when up = cross(f, side).
+  const handed = cross(f, side), flip = handed[0] * up[0] + handed[1] * up[1] + handed[2] * up[2] < 0;
+  mesh.grid(rings, p => p.tint, MAT.LEATHER, flip);
+  // Fingers: from the knuckles round the cylinder.
+  for (const [s, l1, l2, l3, r] of FINGERS) {
+    const wrap = rho + r * .9;
+    const mcp = add(add(knuckleLine, scale(side, s)), scale(up, .002));
+    let phi = phiPalm;
+    while (phi < phiPalm + 2 * Math.PI && Math.hypot(...sub(onCircle(s, phi, wrap), mcp)) < l1) phi += .01;
+    const pip = onCircle(s, phi, wrap);
+    const phiDip = phi + 2 * Math.asin(Math.min(1, l2 / (2 * wrap)));
+    const dip = onCircle(s, phiDip, wrap);
+    const phiTip = phiDip + 2 * Math.asin(Math.min(1, (l3 - r * .6) / (2 * wrap)));
+    const tip = onCircle(s, phiTip, wrap - r * .1);
+    const cap = add(tip, scale(unit(sub(tip, dip)), r * .55));
+    tubePath(mesh, [mcp, pip, dip, tip, cap], [r * 1.12, r * 1.04, r * .96, r * .86, r * .25], facing(s));
+  }
+  // Thumb: from the base of the palm on the thumb side, round the other way.
+  const base = add(lerp(wrist, knuckleLine, .25), add(scale(side, -.032), scale(up, -.006)));
+  const sT = -.036, wrapT = rho + .011;
+  const a0 = phiPalm - .55 * thumbSweep, a1 = phiPalm - 1.35 * thumbSweep, a2 = phiPalm - 2.0 * thumbSweep;
+  const tMcp = onCircle(sT, a0, wrapT + .012), tIp = onCircle(sT, a1, wrapT), tTip = onCircle(sT, a2, wrapT);
+  tubePath(mesh, [base, tMcp, tIp, tTip, add(tTip, scale(unit(sub(tTip, tIp)), .006))],
+    [.016, .0125, .0115, .0102, .003], facing(sT));
+  // Gauntlet cuff with a strap, flaring back over the sleeve.
+  const cuffBack = add(wrist, scale(f, -.05));
+  tubePath(mesh, [add(wrist, scale(f, .012)), wrist, cuffBack], [.03, .033, .038], () => GLOVE, false, 14, 2);
+  const strapAt = add(wrist, scale(f, -.017));
+  tubePath(mesh, [add(strapAt, scale(f, -.007)), add(strapAt, scale(f, .007))], [.0355, .0355], () => STRAP, false, 14, 1);
+  return wrist;
+}
+
+// Driver's hands on the rim at ~77 degrees each side, in the steering wheel's frame (rim radius
+// .176 in the x-y plane, driver on -z): palms on the rim's outer face, fingers round the front,
+// thumbs round the driver's side. wheelWrist(side) is where the IK arms reach.
+const WHEEL = { radius: .176, rim: .021, theta: 1.34 };
+function wheelGrip(side) {
+  const { radius, rim, theta } = WHEEL;
+  return {
+    P: [side * Math.sin(theta) * radius, Math.cos(theta) * radius, 0],
+    T: [side * Math.cos(theta), -Math.sin(theta), 0], out: [side * Math.sin(theta), Math.cos(theta), 0],
+    across: [0, 0, 1], rho: rim, phiPalm: -.2,
+  };
+}
+export function wheelWrist(side) {
+  return gripFrame(wheelGrip(side)).wrist;
+}
+export function wheelHands(mesh) {
+  for (const side of [-1, 1]) grippingHand(mesh, wheelGrip(side));
+}
+
 // Pace-note book frame, shared by the book and the co-driver's hands.
 function bookFrame(cx) {
-  const c = [cx, .285, -.135], right = [1, 0, 0], up = unit([0, .62, .78]), face = unit(cross(up, right));
+  // Held at reading distance over the lap, tilted towards the co-driver's eyes.
+  const c = [cx, .31, -.02], right = [1, 0, 0], up = unit([0, .62, .78]), face = unit(cross(up, right));
   return (u, v, lift = 0) => add(add(add(c, scale(right, u)), scale(up, v)), scale(face, lift));
 }
 
@@ -542,23 +697,18 @@ function bookFrame(cx) {
 // curled round to the page side, thumbs on the pages.
 function coDriverArms(mesh, cx) {
   const page = bookFrame(cx);
+  const up = unit([0, .62, .78]), face = unit(cross(up, [1, 0, 0])), down = scale(up, -1);
   for (const s of [-1, 1]) {
-    const shoulder = [cx + s * .175, .535, -.39], elbow = [cx + s * .215, .305, -.33];
-    const grip = page(s * .118, -.112, -.012), wrist = add(grip, [s * .012, -.035, -.07]);
+    // Palm under the corner on the reader's side, fingers round the bottom edge onto the cover,
+    // thumb on the pages.
+    const grip = { P: page(s * .118, -.105, .003), T: [s, 0, 0], out: down, across: scale(face, -1), rho: .007, phiPalm: 0 };
+    const wrist = gripFrame(grip).wrist;
+    const shoulder = [cx + s * .175, .535, -.39], elbow = [cx + s * .2, .225, -.40];
     const out = [s, 0, 0];
     limb(mesh, shoulder, elbow, out, UPPER_ARM, a => sideStripe(a), 14, ELBOW_UPPER);
     limb(mesh, elbow, wrist, out, FOREARM, (a, t) => (t >= .855 ? SUIT_DARK : sideStripe(a)), 14, ELBOW_FORE);
-    mesh.ellipsoid(elbow, [.036, .036, .036], 6, 12, 1, SUIT, MAT.LEATHER);
-    const glove = "#26282a";
-    limb(mesh, wrist, grip, out, [[-.05, .031, .024, .024], [.45, .043, .02, .022], [1, .041, .016, .018], [1.08, .03, .012, .012]],
-      () => glove, 12);
-    for (let f = 0; f < 4; f++) {
-      const x = s * (.118 + (f - 1.5) * .02), base = page(x, -.112, -.01);
-      const edge = page(x, -.124, .002), tip = page(x, -.108, .011);
-      mesh.tube(base, edge, .0095, glove, MAT.LEATHER, 8);
-      mesh.tube(edge, tip, .009, glove, MAT.LEATHER, 8, .0075);
-    }
-    mesh.tube(page(s * .095, -.106, -.008), page(s * .085, -.084, .012), .011, glove, MAT.LEATHER, 8, .009);
+    mesh.ellipsoid(elbow, [.036, .036, .036], 6, 12, 1, SUIT, MAT.CLOTH);
+    grippingHand(mesh, grip);
   }
 }
 

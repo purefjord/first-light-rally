@@ -2,7 +2,7 @@ import { MAT, modelMatrix, multiplyMatrices, vehicleLampLevel } from "./renderer
 import { CarGeometry } from "./car-geometry.js";
 import { bodyStations, profile, sidePoint, softenContact, topPoint } from "./car-surface.js";
 import { UNLOADED_RADIUS } from "./physics.js";
-import { armMesh, cabin, cage, CREW_X, elbowMesh, FOREARM, UPPER_ARM, dashKit, GEAR_PIVOT, gearGate, gearLever, HANDBRAKE_PIVOT, handbrakeLever, HEAD_PIVOT, helmet, interiorMirror, TRIP, tripPoint, TUB, tub, wipers } from "./rally-kit.js";
+import { armMesh, wheelHands, wheelWrist, cabin, cage, CREW_X, elbowMesh, FOREARM, UPPER_ARM, dashKit, GEAR_PIVOT, gearGate, gearLever, HANDBRAKE_PIVOT, handbrakeLever, HEAD_PIVOT, helmet, interiorMirror, TRIP, tripPoint, TUB, tub, wipers } from "./rally-kit.js";
 
 const paint = "#bf2e1c";
 const flarePaint = "#b82b1b";
@@ -374,7 +374,8 @@ function cabinSilhouettes(mesh, driver) {
 const suit = "#2f4660";
 const shoulders = [-1, 1].map(side => [-0.364 + side * .175, .535, -.39]);
 const upperArmLength = .335, forearmLength = .32;
-const cuff = side => [side * .223, -.097, -.137];
+// The glove's wrist, from the grip on the rim (rally-kit), is where the IK forearm ends.
+const cuff = side => wheelWrist(side);
 
 // Two-bone arm from the shoulder to the glove cuff on the (turning) wheel; the
 // elbow bends outwards and down, as a driver's does.
@@ -1127,8 +1128,7 @@ function steeringWheel(mesh) {
   molding(mesh, 0, .003, -.031, .069, .027, .006, .006, "#4d4d43", MAT.METAL, -1);
   strokes(mesh, "S4", 0, -.004, -.039, .015, "#cabb91", -1, MAT.METAL);
   planeBox(mesh, 0, radius + 0.005, -0.019, 0.011, 0.019, 0.008, "#c69862", MAT.RUBBER);
-  glove(mesh, 1);
-  glove(mesh, -1);
+  wheelHands(mesh);
 }
 
 function needle(mesh) {

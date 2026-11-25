@@ -14,7 +14,7 @@ import { SPRAY_UNIT, foliageAlphaGLSL, foliageDepthFragment, foliageDepthVertex,
 export const MAT = Object.freeze({
   DIFFUSE: 0, ROAD: 1, WET: 2, SNOW: 3, ROCK: 4, METAL: 5, GLASS: 6,
   EMISSIVE: 7, RUBBER: 8, TREE: 9, CONCRETE: 10, DECAL: 11, PAINT: 12,
-  SHADOW: 13, TERRAIN: 14, MIRROR: 15, LENS: 16, LEATHER: 17, TIRE: 18, FOLIAGE: 19, STONE: 20, MARK: 21
+  SHADOW: 13, TERRAIN: 14, MIRROR: 15, LENS: 16, LEATHER: 17, TIRE: 18, FOLIAGE: 19, STONE: 20, MARK: 21, CLOTH: 22
 });
 
 const STRIDE = 11;
@@ -1358,11 +1358,16 @@ void main() {
       base *= 1.0 - interfaceF * 0.42;
       specular += reflection * interfaceF * 0.64 + highlight * 0.74;
     }
-  } else if (mat == 8 || mat == 17 || mat == 18) {
-    // Smooth, rotated grain: hashed cells read as hard squares up close.
-    vec2 grainAt = mat2(0.8, -0.6, 0.6, 0.8) * (local.xz + local.y * vec2(0.69, 0.89)) * (mat == 17 ? 260.0 : 140.0);
+  } else if (mat == 8 || mat == 17 || mat == 18 || mat == 22) {
+    // Smooth, rotated grain: hashed cells read as hard squares up close. Cloth (22): a fine
+    // twill-like weave and a soft grazing sheen, as woven Nomex scatters light near the rim.
+    vec2 grainAt = mat2(0.8, -0.6, 0.6, 0.8) * (local.xz + local.y * vec2(0.69, 0.89)) * (mat == 17 ? 260.0 : mat == 22 ? 620.0 : 140.0);
     float grain = (noise21(grainAt) - 0.5) * detailVisibility(grainAt);
-    float pores = mat == 17 ? 0.19 : 0.24;
+    float pores = mat == 17 ? 0.19 : mat == 22 ? 0.10 : 0.24;
+    if (mat == 22) {
+      float rim = pow(1.0 - incidence, 3.0);
+      specular += (base * 0.8 + 0.008) * rim * (0.2 * skylight + 0.45 * direct * warmLight);
+    }
     base *= 0.78 + skylight * 0.24 + pores * grain;
     if (mat == 18) {
       float buff = 0.5 + noise21(local.yz * 32.0);
