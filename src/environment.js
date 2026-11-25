@@ -793,27 +793,70 @@ function roadSection(renderer, drawables, start, end) {
   add(renderer, drawables, props, bounds);
 }
 
+// A post extruded from a superellipse section (half sizes ax across the road,
+// az along it; power < 1 squares it off), with smooth normals so it reads as
+// moulded plastic rather than a box. top(lateral) sets a sloped cap.
+function moulded(mesh, p, offset, ax, az, low, top, color, material, sides = 16, power = .45) {
+  const ring = Array.from({ length: sides }, (_, i) => {
+    const a = 2 * Math.PI * i / sides;
+    const c = Math.cos(a), s = Math.sin(a);
+    const x = ax * Math.sign(c) * Math.abs(c) ** power, z = az * Math.sign(s) * Math.abs(s) ** power;
+    const nx = Math.sign(c) * Math.abs(c) ** (2 - power) / ax, nz = Math.sign(s) * Math.abs(s) ** (2 - power) / az;
+    const length = Math.hypot(nx, nz) || 1;
+    return { x, z, n: [(p.rx * nx + p.tx * nz) / length, 0, (p.rz * nx + p.tz * nz) / length] };
+  });
+  const height = v => typeof top === 'function' ? top(v.x) : top;
+  for (let i = 0; i < sides; i++) {
+    const a = ring[i], b = ring[(i + 1) % sides];
+    mesh.quad(location(p, offset + a.x, a.z, low), location(p, offset + b.x, b.z, low),
+      location(p, offset + b.x, b.z, height(b)), location(p, offset + a.x, a.z, height(a)),
+      color, material, [a.n, b.n, b.n, a.n]);
+  }
+  if (top === null) return;
+  const center = location(p, offset, 0, height({ x: 0 }));
+  const rim = location(p, offset + ax, 0, height({ x: ax }));
+  const ahead = location(p, offset, az, height({ x: 0 }));
+  const u = [rim[0] - center[0], rim[1] - center[1], rim[2] - center[2]];
+  const v = [ahead[0] - center[0], ahead[1] - center[1], ahead[2] - center[2]];
+  let up = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+  const size = Math.hypot(...up) * Math.sign(up[1] || 1);
+  up = up.map(c => c / size);
+  for (let i = 0; i < sides; i++) {
+    const a = ring[i], b = ring[(i + 1) % sides];
+    mesh.triangle(center, location(p, offset + b.x, b.z, height(b)), location(p, offset + a.x, a.z, height(a)),
+      color, material, up);
+  }
+}
+
+// Alpine guide post (Leitpflock): white moulded post, black band and sloped
+// black cap toward the road, retroreflectors facing both directions of travel
+// (amber/white by side), and an orange snow pole every other post.
 function reflector(mesh, p, side) {
   const existingRail = RAILS.some(([start, end, sign]) => p.s >= start && p.s < end && side === sign);
   const offset = (existingRail ? 5.29 : 4.85) * side;
   const y = roadHeight(p, offset);
-  structure(mesh, p, offset - .061, offset + .061, -.073, .073, y - .19, y + .91, WHITE, MAT.CONCRETE);
-  structure(mesh, p, offset - .065, offset + .065, -.078, .078, y + .60, y + .81, INK, MAT.DECAL);
-  structure(mesh, p, offset - .048, offset + .048, -.085, -.078, y + .646, y + .764,
-    side > 0 ? '#9b6e31' : '#9eacac', MAT.METAL);
+  const lean = .045 * (noise(p.s * .7, side * 3) - .5);
+  const cap = x => y + .99 + lean - .07 * (.5 - x * side / .1);
+  moulded(mesh, p, offset, .05, .062, y - .19, y + .70, WHITE, MAT.CONCRETE, 16, .45);
+  moulded(mesh, p, offset, .0505, .0625, y + .70, cap, INK, MAT.DECAL, 16, .45);
   const lens = side > 0 ? '#e6b152' : '#d7e4e1';
   const bright = side > 0 ? '#ffe3a1' : '#f2faf8';
-  for (let n = 0; n < 3; n++) {
-    const low = y + .653 + n * .035;
-    const color = n === 1 ? bright : lens;
-    mesh.quad(location(p, offset + .038, -.087, low), location(p, offset - .038, -.087, low),
-      location(p, offset - .038, -.087, low + .026), location(p, offset + .038, -.087, low + .026), color, MAT.EMISSIVE);
+  for (const face of [-1, 1]) {
+    const z = face * .0645;
+    for (let n = 0; n < 3; n++) {
+      const low = y + .745 + n * .036;
+      const color = n === 1 ? bright : lens;
+      const quad = [location(p, offset + .03, z, low), location(p, offset - .03, z, low),
+        location(p, offset - .03, z, low + .027), location(p, offset + .03, z, low + .027)];
+      mesh.quad(...(face < 0 ? quad : quad.reverse()), color, MAT.EMISSIVE);
+    }
   }
   if (Math.round(p.s / 16) % 2 === 0) {
     const pole = offset + .44 * side;
     const bottom = roadHeight(p, pole);
-    structure(mesh, p, pole - .025, pole + .025, -.025, .025, bottom - .17, bottom + 1.66, '#be5032', MAT.METAL);
-    structure(mesh, p, pole - .027, pole + .027, -.027, .027, bottom + 1.22, bottom + 1.40, '#e5bed2', MAT.EMISSIVE);
+    moulded(mesh, p, pole, .013, .013, bottom - .17, bottom + 1.22, '#be5032', MAT.METAL, 8, 1);
+    moulded(mesh, p, pole, .0135, .0135, bottom + 1.22, bottom + 1.40, '#e5bed2', MAT.EMISSIVE, 8, 1);
+    moulded(mesh, p, pole, .013, .013, bottom + 1.40, bottom + 1.66, '#be5032', MAT.METAL, 8, 1);
   }
 }
 
