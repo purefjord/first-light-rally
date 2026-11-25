@@ -16,6 +16,7 @@ const CAGE_COLOR = "#5f615c";
 const PAD_COLOR = "#1c1e1d";
 
 const lerp = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+const mix = (a, b, t) => a + (b - a) * t;
 const sub = (a, b) => a.map((v, i) => v - b[i]);
 const add = (a, b) => a.map((v, i) => v + b[i]);
 const scale = (a, s) => a.map(v => v * s);
@@ -267,52 +268,174 @@ function strap(mesh, points, face, width = .05, color = WEBBING) {
   }
 }
 
-// Torso rings: [y, half-width, half-depth, centre z]. The pelvis sits on the cushion.
-const TORSO = [[-.10, .155, .115, -.30], [.05, .15, .105, -.33], [.20, .155, .105, -.36], [.34, .17, .11, -.385],
-  [.44, .185, .105, -.40], [.50, .185, .095, -.41], [.535, .165, .085, -.415], [.558, .12, .07, -.418],
-  [.575, .07, .055, -.41], [.59, .045, .045, -.40]];
-const SQUARE_X = .8, SQUARE_Z = .75;   // superellipse exponents of the suit's cross-section
-function torsoFront(cx, y, dx = 0) {
-  // Point on the suit's front surface at height y, dx off the centre line.
+// ---- Crew anatomy ----------------------------------------------------------------------------------
+// Body parts are lofts: rounded cross-sections swept along a bone, sized from 50th-percentile adult
+// male anthropometry (seated), not constant tubes with ball joints. The 1980s race suit is
+// two-tone with side stripes and piping, a ribbed waist panel, cuffs, collar and epaulettes.
+const SUIT_DARK = "#22354b", STRIPE = "#b3301e", PIPING = "#dcd6c6", RIB = "#283d56";
+
+// Superellipse ring around `center` in the plane (right, front): half-width w, front depth f,
+// back depth b, squareness n (2 = ellipse, larger = boxier). a = 0 faces front, +pi/2 faces right.
+// fold(a) in 0..~0.1 pulls the fabric in and darkens the valley (creases at bending joints).
+function ring(center, right, front, w, f, b, n, count, tint, fold = () => 0) {
+  const e = v => Math.sign(v) * Math.abs(v) ** (2 / n);
+  return Array.from({ length: count + 1 }, (_, i) => {
+    const a = i / count * TAU, s = Math.sin(a), c = Math.cos(a), d = fold(a);
+    const p = add(center, add(scale(right, e(s) * w * (1 - d)), scale(front, e(c) * (c >= 0 ? f : b) * (1 - d))));
+    p.tint = shade(tint(a), 1 - 2.2 * d);
+    return p;
+  });
+}
+function shade(hex, k) {
+  if (k >= .999) return hex;
+  const v = parseInt(hex.slice(1), 16), c = i => Math.round(((v >> i) & 255) * Math.max(0, k));
+  return "#" + [16, 8, 0].map(i => c(i).toString(16).padStart(2, "0")).join("");
+}
+// Creases: [t0, t1, count, depth, facing angle] -> pull-in at (a, t).
+function creases(list, a, t) {
+  let d = 0;
+  for (const [t0, t1, count, depth, angle] of list) {
+    if (t < t0 || t > t1) continue;
+    const facing = Math.max(0, Math.cos(a - angle));
+    d += depth * Math.sin(Math.PI * count * (t - t0) / (t1 - t0)) ** 2 * facing * facing;
+  }
+  return d;
+}
+const TAU = Math.PI * 2;
+const loft = (mesh, rings, material = MAT.LEATHER, reverse = false) => mesh.grid(rings, p => p.tint, material, reverse);
+
+// A limb from `from` to `to`; profile rows are [t along the bone, half-width, front, back], the
+// cross-section's right axis is kept towards `outward`. tint(a, t) colours the suit.
+function limb(mesh, from, to, outward, profile, tint, count = 14, folds = []) {
+  const along = unit(sub(to, from));
+  const right = unit(sub(outward, scale(along, outward[0] * along[0] + outward[1] * along[1] + outward[2] * along[2])));
+  const front = cross(along, right);
+  // Resample finely where there are folds, so each crease gets its own rings.
+  const t0 = profile[0][0], t1 = profile.at(-1)[0];
+  const ts = folds.length ? Array.from({ length: Math.ceil((t1 - t0) / .035) + 1 }, (_, i) => Math.min(t1, t0 + i * .035))
+    : profile.map(r => r[0]);
+  loft(mesh, ts.map(t => {
+    let i = 1;
+    while (i < profile.length - 1 && profile[i][0] < t) i++;
+    const p = profile[i - 1], q = profile[i], u = clamp01((t - p[0]) / (q[0] - p[0] || 1));
+    const [, w, f, b, n] = [0, 1, 2, 3, 4].map(j => (p[j] ?? 2.2) + ((q[j] ?? 2.2) - (p[j] ?? 2.2)) * u);
+    return ring(lerp(from, to, t), right, front, w, f, b, n, count, a => tint(a, t), a => creases(folds, a, t));
+  }));
+}
+// Where the suit bunches: inside of the elbow (facing the body, a = -pi/2), the seated hip crease,
+// above the boot cuff.
+const ELBOW_UPPER = [[.70, 1.0, 3, .075, -Math.PI / 2], [-.04, .12, 1, .04, -Math.PI / 2]];
+const ELBOW_FORE = [[-.02, .26, 2.5, .07, -Math.PI / 2]];
+const HIP_CREASE = [[-.05, .2, 2.5, .05, 0]];
+const ANKLE_BUNCH = [[.74, .9, 2, .05, 0], [.74, .9, 2, .05, Math.PI]];
+
+// Suit colouring helpers: a stripe down the outer side (a near +pi/2 on the outward axis).
+const sideStripe = (a, base = SUIT) => {
+  const s = Math.sin(a);
+  return s > .965 ? STRIPE : s > .93 ? PIPING : base;
+};
+const plain = () => SUIT;
+
+// Upper arm (shoulder to elbow) and forearm (elbow to wrist) along local +y, unit length; car.js
+// stretches them onto the IK bones. Deltoid cap, biceps, forearm bulk, wrist, then the cuff.
+export const UPPER_ARM = [[-.04, .044, .046, .046], [.02, .058, .055, .056], [.14, .055, .052, .054], [.36, .05, .048, .046],
+  [.62, .046, .044, .042], [.86, .041, .039, .039], [1.02, .038, .036, .037]];
+export const FOREARM = [[-.02, .037, .035, .036], [.12, .043, .039, .040], [.4, .039, .034, .035], [.7, .032, .028, .028],
+  [.84, .029, .025, .026], [.86, .034, .031, .031], [1, .034, .031, .031]];
+export function armMesh(mesh, profile, side = 1) {
+  const cuffFrom = profile === FOREARM ? .855 : 2;
+  limb(mesh, [0, 0, 0], [0, 1, 0], [side, 0, 0], profile, (a, t) => (t >= cuffFrom ? SUIT_DARK : sideStripe(a)), 14,
+    profile === FOREARM ? ELBOW_FORE : ELBOW_UPPER);
+}
+// The elbow is the overlap of the two lofts; a small cap closes the crease without a ball.
+export function elbowMesh(mesh) {
+  mesh.ellipsoid([0, 0, 0], [.036, .036, .036], 6, 12, 1, SUIT, MAT.LEATHER);
+}
+
+// Torso rings, seated and slightly reclined: [y, half-width, front, back, centre z, squareness].
+const TORSO = [
+  [-.118, .150, .095, .100, -.300, 2.4], [-.080, .172, .115, .118, -.305, 2.6], [-.020, .168, .118, .115, -.318, 2.6],
+  [.060, .150, .105, .100, -.338, 2.5], [.140, .148, .108, .098, -.352, 2.5], [.230, .156, .118, .104, -.367, 2.6],
+  [.330, .165, .128, .108, -.384, 2.8], [.420, .172, .125, .108, -.398, 2.8], [.480, .178, .110, .102, -.406, 2.7],
+  [.520, .168, .092, .092, -.412, 2.5], [.548, .138, .075, .080, -.415, 2.3], [.570, .094, .062, .068, -.414, 2.1],
+  [.590, .060, .056, .058, -.410, 2], [.612, .052, .052, .052, -.405, 2],
+];
+function torsoRing(y) {
   let i = 1;
   while (i < TORSO.length - 1 && TORSO[i][0] < y) i++;
-  const [y0, w0, d0, z0] = TORSO[i - 1], [y1, w1, d1, z1] = TORSO[i];
-  const t = clamp01((y - y0) / (y1 - y0));
-  const w = w0 + (w1 - w0) * t, d = d0 + (d1 - d0) * t, z = z0 + (z1 - z0) * t;
-  // Invert the ring parametrisation: x = |cos a|^SQUARE_X * w, z = |sin a|^SQUARE_Z * d.
-  const cosine = Math.min(1, Math.abs(dx) / w) ** (1 / SQUARE_X), sine = Math.sqrt(Math.max(0, 1 - cosine * cosine));
-  return [cx + dx, y, z + d * sine ** SQUARE_Z + .01];
+  const a = TORSO[i - 1], b = TORSO[i], t = clamp01((y - a[0]) / (b[0] - a[0]));
+  return a.map((v, k) => v + (b[k] - v) * t);
+}
+function torsoFront(cx, y, dx = 0) {
+  // Point on the suit's front at height y, dx off the centre line (inverse of the ring formula).
+  const [, w, f, , z, n] = torsoRing(y);
+  const s = Math.min(1, Math.abs(dx) / w) ** (n / 2), c = Math.sqrt(Math.max(0, 1 - s * s));
+  return [cx + dx, y, z + f * c ** (2 / n) + .008];
 }
 const clamp01 = x => Math.max(0, Math.min(1, x));
 
 function torso(mesh, cx, level) {
-  const columns = level === "low" ? 11 : 17;
-  mesh.grid(TORSO.map(([y, w, d, z]) => Array.from({ length: columns }, (_, i) => {
-    const a = i / (columns - 1) * Math.PI * 2, c = Math.cos(a), s = Math.sin(a);
-    return [cx + Math.sign(c) * Math.abs(c) ** SQUARE_X * w, y, z + Math.sign(s) * Math.abs(s) ** SQUARE_Z * d];
-  })), SUIT, MAT.LEATHER, true);
+  const count = level === "low" ? 12 : 24;
+  const rows = level === "low" ? TORSO.map(r => r[0]) : Array.from({ length: 38 }, (_, i) => -.118 + i * .73 / 37);
+  const belly = [[.0, .2, 4, .03, 0], [.38, .48, 2, .03, Math.PI / 2], [.38, .48, 2, .03, -Math.PI / 2]];
+  const rings = rows.map(torsoRing).map(([y, w, f, b, z, n]) => ring([cx, y, z], [1, 0, 0], [0, 0, 1], w, f, b, n, count, a => {
+    if (y >= .57) return SUIT_DARK;                                    // collar and neck
+    const side = Math.abs(Math.sin(a));
+    if (y > -.03 && y < .44 && side > .965) return STRIPE;              // side stripes, armpit to hip
+    if (y > -.03 && y < .44 && side > .935) return PIPING;
+    if (y > .05 && y < .15 && Math.cos(a) > -.2) return RIB;            // ribbed stretch waist panel
+    return SUIT;
+  }, a => (level === "low" ? 0 : creases(belly, a, y))));
+  loft(mesh, rings);
   if (level === "low") return;
-  // Collar, chest zip and the embroidered name panel.
-  for (let i = 0; i < 12; i++) {
-    const a = i / 12 * Math.PI * 2, b = (i + 1) / 12 * Math.PI * 2;
-    const ring = t => [cx + Math.cos(t) * .052, .588, -.40 + Math.sin(t) * .05];
-    mesh.tube(ring(a), ring(b), .012, "#26394f", MAT.LEATHER, 6);
+  // Stand-up collar, chest zip, name and maker patches, shoulder epaulettes with buttons.
+  for (let i = 0; i < 14; i++) {
+    const a = i / 14 * TAU, b = (i + 1) / 14 * TAU;
+    const collar = t => [cx + Math.sin(t) * .058, .596, -.405 + Math.cos(t) * .057];
+    mesh.tube(collar(a), collar(b), .011, SUIT_DARK, MAT.LEATHER, 6);
   }
-  strap(mesh, [.56, .45, .3, .15].map(y => torsoFront(cx, y, .002)), [0, 0, 1], .006, "#1d2633");
-  const badge = torsoFront(cx, .43, .085 * Math.sign(cx || 1));
-  mesh.quad(add(badge, [-.03, -.009, .002]), add(badge, [.03, -.009, .002]), add(badge, [.03, .009, .002]),
-    add(badge, [-.03, .009, .002]), "#d8d3c2", MAT.DECAL, [0, 0, 1]);
+  strap(mesh, [.575, .5, .4, .3, .2, .12].map(y => torsoFront(cx, y, .001)), [0, 0, 1], .005, "#141c27");
+  const patch = (dx, y, w, h, color) => {
+    const p = torsoFront(cx, y, dx);
+    mesh.quad(add(p, [-w, -h, .002]), add(p, [w, -h, .002]), add(p, [w, h, .002]), add(p, [-w, h, .002]), color, MAT.DECAL, [0, 0, 1]);
+  };
+  patch(-.085, .40, .032, .010, "#d8d3c2");
+  patch(.085, .40, .03, .014, "#d8d3c2");
+  patch(.085, .40, .024, .008, STRIPE);
+  for (const s of [-1, 1]) {
+    const from = [cx + s * .062, .578, -.412], to = [cx + s * .165, .546, -.404];
+    strap(mesh, [add(from, [0, .006, 0]), add(lerp(from, to, .5), [0, .012, 0]), add(to, [0, .008, 0])], [s * .3, 1, 0], .034, SUIT_DARK);
+    mesh.ellipsoid(add(from, [s * .012, .012, 0]), [.007, .004, .007], 4, 8, 1, "#9b9a91", MAT.METAL);
+  }
 }
 
-function legs(mesh, cx, feet) {
+// Thigh and shin with knee and calf, then a laced race boot with a darker sole.
+const THIGH = [[-.05, .078, .074, .076], [.05, .085, .080, .078], [.3, .079, .074, .072], [.62, .068, .062, .062],
+  [.86, .058, .055, .054], [1.03, .053, .052, .050]];
+const SHIN = [[-.04, .052, .052, .048], [.08, .053, .051, .052], [.24, .055, .046, .060], [.48, .049, .040, .050],
+  [.76, .040, .034, .036], [.92, .036, .031, .032], [1, .036, .031, .032]];
+function legs(mesh, cx, feet, footAxis) {
   for (const s of [-1, 1]) {
-    const hip = [cx + s * .09, -.05, -.30], knee = [cx + s * .11, .10, .14], foot = [cx + s * feet[0], feet[1], feet[2]];
-    mesh.tube(hip, knee, .075, SUIT, MAT.LEATHER, 10, .058);
-    mesh.tube(knee, foot, .056, SUIT, MAT.LEATHER, 10, .045);
-    mesh.ellipsoid(knee, [.06, .06, .06], 6, 10, 1, SUIT, MAT.LEATHER);
-    // Race boot: ankle cuff and a toe pointing at the pedals or footrest.
-    mesh.tube(add(foot, [0, .04, -.02]), add(foot, [0, -.01, .01]), .047, "#1a1b1d", MAT.LEATHER, 10, .043);
-    mesh.ellipsoid(add(foot, [0, -.03, .07]), [.045, .038, .11], 6, 12, 1, "#1a1b1d", MAT.LEATHER);
+    const hip = [cx + s * .092, -.045, -.305], knee = [cx + s * .11, .11, .13], ankle = [cx + s * feet[0], feet[1], feet[2]];
+    const out = [s, 0, 0];
+    limb(mesh, hip, knee, out, THIGH, a => sideStripe(a), 14, HIP_CREASE);
+    limb(mesh, knee, ankle, out, SHIN, (a, t) => (t > .9 ? SUIT_DARK : sideStripe(a)), 14, ANKLE_BUNCH);
+    mesh.ellipsoid(knee, [.05, .05, .05], 6, 12, 1, SUIT, MAT.LEATHER);
+    // Boot: heel to toe along the foot, flat sole underneath, ankle cuff on top.
+    const axis = unit(footAxis), up = unit(cross(cross(axis, [0, 1, 0]), axis)).map(v => -v);
+    const heel = add(ankle, add(scale(up, -.055), scale(axis, -.045)));
+    const toe = add(heel, scale(axis, .27));
+    const BOOT = [[0, .036, .05, .022, 2.6], [.12, .042, .062, .024, 2.8], [.4, .045, .05, .024, 2.8],
+      [.72, .043, .036, .024, 2.6], [.92, .034, .024, .022, 2.3], [1, .018, .012, .014, 2]];
+    const right = unit(cross(axis, up));
+    loft(mesh, BOOT.map(([t, w, f, b, n]) => ring(lerp(heel, toe, t), right, up, w, f, b, n, 14,
+      a => (Math.cos(a) < -.55 ? "#0d0d0e" : "#1b1c1f"))));
+    limb(mesh, add(ankle, scale(up, -.035)), add(ankle, scale(up, .045)), out,
+      [[0, .046, .046, .046], [1, .040, .040, .040]], () => "#1b1c1f", 12);
+    for (let i = 0; i < 4; i++) {
+      const p = add(lerp(heel, toe, .24 + i * .1), scale(up, .058 - i * .006));
+      mesh.box(p, [.03, .003, .004], "#55565a", MAT.RUBBER);
+    }
   }
 }
 
@@ -349,36 +472,99 @@ function hans(mesh, cx) {
   for (const s of [-1, 1]) mesh.tube([cx + s * .05, .675, -.485], [cx + s * .088, .69, -.40], .005, "#3d3f3e", MAT.RUBBER, 5);
 }
 
-// Helmet in a local frame centred on the neck pivot (y up, z forward); stripe colour per crew member.
+
+// Full-face helmet in a local frame on the neck pivot (y up, z forward). A shell, not a ball: rings
+// from the trim to the crown with separate side, front and back radii, the bottom edge rising
+// from the chin bar to the nape, a recessed eye port with a proud tinted visor, pivot plates,
+// a rubber edge trim and the crew colour as a crown stripe and a lower band.
 export const HEAD_PIVOT = [0, .60, -.40];
+const HEAD_CENTER = [0, .075, .05];
+// [height above centre, side, front, back, front drop of the lower edge]
+const HELMET_SHELL = [[-.118, .086, .122, .094, -.034], [-.09, .097, .13, .106, -.025], [-.05, .106, .129, .116, -.01],
+  [0, .111, .127, .122, 0], [.04, .106, .122, .121, 0], [.075, .092, .108, .110, 0], [.10, .079, .090, .094, 0],
+  [.118, .058, .063, .066, 0], [.128, .030, .032, .034, 0], [.131, .003, .003, .003, 0]];
+export const HELMET_EXTENT = { center: HEAD_CENTER, side: .111, front: .128, back: .122, top: .131 };
+function shellPoint(h, a, lift = 0) {
+  // Interpolate the ring table at height h and the angle a (0 front, +pi/2 right).
+  let i = 1;
+  while (i < HELMET_SHELL.length - 1 && HELMET_SHELL[i][0] < h) i++;
+  const p = HELMET_SHELL[i - 1], q = HELMET_SHELL[i], t = clamp01((h - p[0]) / (q[0] - p[0]));
+  const [, side, front, back, drop] = p.map((v, k) => v + (q[k] - v) * t);
+  const s = Math.sin(a), c = Math.cos(a), e = v => Math.sign(v) * Math.abs(v) ** (2 / 2.15);
+  const radial = [e(s) * (side + lift), e(c) * ((c >= 0 ? front : back) + lift)];
+  return add(HEAD_CENTER, [radial[0], h + drop * Math.max(0, c) ** 2, radial[1]]);
+}
 export function helmet(mesh, stripe) {
-  const center = [0, .075, .05], r = [.092, .108, .103];
-  const at = (phi, a, shell = 0) => add(center, [(r[0] + shell) * Math.sin(phi) * Math.cos(a),
-    -(r[1] + shell) * Math.cos(phi), (r[2] + shell) * Math.sin(phi) * Math.sin(a)]);
-  mesh.grid(Array.from({ length: 9 }, (_, row) => Array.from({ length: 21 }, (_, k) => at(Math.PI * row / 8, k / 20 * Math.PI * 2))),
-    "#d9d5c8", MAT.PAINT);
-  // Centre stripe from the brow over the crown to the nape.
-  mesh.grid(Array.from({ length: 14 }, (_, i) => {
-    const t = Math.PI * (.65 + .9 * i / 13), squeeze = Math.sqrt(1 - (.024 / r[0]) ** 2);
-    return [-.024, .024].map(x => {
-      const p = add(center, [x, -r[1] * Math.cos(t) * squeeze, r[2] * Math.sin(t) * squeeze]);
-      return add(p, scale(unit(sub(p, center)), .0025));
+  const columns = 28, heights = HELMET_SHELL.map(r => r[0]);
+  mesh.grid(heights.map(h => Array.from({ length: columns + 1 }, (_, i) => {
+    const a = i / columns * TAU, p = shellPoint(h, a);
+    p.tint = h > -.09 && h < -.055 && Math.cos(a) < .35 ? stripe : "#e6e2d8";
+    return p;
+  })), p => p.tint, MAT.DIFFUSE);   // gelcoat: the clear-coat paint model turned white shells to chrome
+  // Crown stripe, brow to nape.
+  mesh.grid(Array.from({ length: 16 }, (_, k) => {
+    const u = k / 15, h = u < .5 ? mix(.055, .131, u * 2) : mix(.131, -.02, (u - .5) * 2), a = u < .5 ? 0 : Math.PI;
+    return [-.03, .03].map(x => {
+      const p = shellPoint(h, a, .0035);
+      return [x * (1 - .55 * Math.max(0, (h - .1) / .031)), p[1], p[2]];
     });
-  }), stripe, MAT.PAINT);
-  const visor = [1.35, 1.50, 1.68, 1.88, 1.96].map(phi => Array.from({ length: 17 }, (_, i) => {
-    const u = i / 16;
-    return at(phi - .095 * Math.sin(u * Math.PI), Math.PI / 2 + (u - .5) * 2.68, .0035);
-  }));
-  mesh.grid(visor, "#20292a", MAT.LENS);
-  for (const s of [-1, 1]) mesh.tube(add(center, [s * .089, .018, .021]), add(center, [s * .096, .018, .021]), .011, "#6a6b65", MAT.METAL, 12);
-  // Intercom lead out of the chin bar.
-  mesh.tube(add(center, [.03, -.10, .05]), add(center, [.05, -.16, -.02]), .004, "#111", MAT.RUBBER, 5);
+  }), stripe, MAT.DIFFUSE);
+  // Eye port: dark rubber gasket, then the visor standing proud of it.
+  const port = (h0, h1, a0, lift, rows, cols) => Array.from({ length: rows + 1 }, (_, r) =>
+    Array.from({ length: cols + 1 }, (_, c) => {
+      const u = c / cols, a = -a0 + 2 * a0 * u;
+      const arch = .006 * Math.sin(u * Math.PI);
+      return shellPoint(mix(h0, h1 + arch, r / rows), a, lift);
+    }));
+  mesh.grid(port(-.05, .031, 1.22, .0025, 2, 16), "#101112", MAT.RUBBER);
+  mesh.grid(port(-.043, .026, 1.12, .006, 5, 18), "#06080a", MAT.PAINT);   // smoked visor: glossy and dark
+  const lip = port(.026, .03, 1.14, .0085, 1, 18)[0];
+  for (let i = 1; i < lip.length; i++) mesh.tube(lip[i - 1], lip[i], .0035, "#0d0e0f", MAT.RUBBER, 5);
+  for (const s of [-1, 1]) {
+    const p = shellPoint(-.005, s * 1.32, .006);
+    mesh.ellipsoid(p, [.004, .017, .017], 4, 12, 1, "#7a7b74", MAT.METAL);
+  }
+  // Rubber edge trim around the opening.
+  for (let i = 0; i < 28; i++) {
+    const a = i / 28 * TAU, b = (i + 1) / 28 * TAU;
+    mesh.tube(shellPoint(-.118, a, .001), shellPoint(-.118, b, .001), .0065, "#141515", MAT.RUBBER, 6);
+  }
+  mesh.tube(shellPoint(-.112, .5), add(shellPoint(-.112, .5), [.02, -.05, -.06]), .004, "#111", MAT.RUBBER, 5);
+}
+
+// Pace-note book frame, shared by the book and the co-driver's hands.
+function bookFrame(cx) {
+  const c = [cx, .285, -.135], right = [1, 0, 0], up = unit([0, .62, .78]), face = unit(cross(up, right));
+  return (u, v, lift = 0) => add(add(add(c, scale(right, u)), scale(up, v)), scale(face, lift));
+}
+
+// Co-driver's arms reach the book's lower corners; gloved hands hold its bottom edge, fingers
+// curled round to the page side, thumbs on the pages.
+function coDriverArms(mesh, cx) {
+  const page = bookFrame(cx);
+  for (const s of [-1, 1]) {
+    const shoulder = [cx + s * .175, .535, -.39], elbow = [cx + s * .215, .305, -.33];
+    const grip = page(s * .118, -.112, -.012), wrist = add(grip, [s * .012, -.035, -.07]);
+    const out = [s, 0, 0];
+    limb(mesh, shoulder, elbow, out, UPPER_ARM, a => sideStripe(a), 14, ELBOW_UPPER);
+    limb(mesh, elbow, wrist, out, FOREARM, (a, t) => (t >= .855 ? SUIT_DARK : sideStripe(a)), 14, ELBOW_FORE);
+    mesh.ellipsoid(elbow, [.036, .036, .036], 6, 12, 1, SUIT, MAT.LEATHER);
+    const glove = "#26282a";
+    limb(mesh, wrist, grip, out, [[-.05, .031, .024, .024], [.45, .043, .02, .022], [1, .041, .016, .018], [1.08, .03, .012, .012]],
+      () => glove, 12);
+    for (let f = 0; f < 4; f++) {
+      const x = s * (.118 + (f - 1.5) * .02), base = page(x, -.112, -.01);
+      const edge = page(x, -.124, .002), tip = page(x, -.108, .011);
+      mesh.tube(base, edge, .0095, glove, MAT.LEATHER, 8);
+      mesh.tube(edge, tip, .009, glove, MAT.LEATHER, 8, .0075);
+    }
+    mesh.tube(page(s * .095, -.106, -.008), page(s * .085, -.084, .012), .011, glove, MAT.LEATHER, 8, .009);
+  }
 }
 
 // Pace-note book held open in both hands, pages towards the co-driver's face.
 function notes(mesh, cx) {
-  const c = [cx, .285, -.135], right = [1, 0, 0], up = unit([0, .62, .78]), face = unit(cross(up, right));
-  const page = (u, v, lift = 0) => add(add(add(c, scale(right, u)), scale(up, v)), scale(face, lift));
+  const page = bookFrame(cx), face = unit(cross(unit([0, .62, .78]), [1, 0, 0]));
   mesh.quad(page(-.155, -.105, -.006), page(.155, -.105, -.006), page(.155, .105, -.006), page(-.155, .105, -.006),
     "#4b1f1a", MAT.LEATHER, face);
   for (const s of [-1, 1]) {
@@ -394,19 +580,6 @@ function notes(mesh, cx) {
     }
   }
   for (let i = 0; i < 9; i++) mesh.tube(page(0, -.09 + i * .0225, .004), page(0, -.083 + i * .0225, .004), .005, "#9a9a92", MAT.METAL, 6);
-  // Gloved hands at the bottom corners of the book.
-  for (const s of [-1, 1]) mesh.ellipsoid(page(s * .12, -.085, .02), [.045, .028, .05], 6, 10, s, "#232527", MAT.LEATHER);
-}
-
-function coDriverArms(mesh, cx) {
-  for (const s of [-1, 1]) {
-    const shoulder = [cx + s * .175, .535, -.39], elbow = [cx + s * .205, .30, -.325];
-    const wrist = add([cx + s * .12, .235, -.155], [0, 0, 0]);
-    mesh.ellipsoid(shoulder, [.05, .05, .05], 6, 10, 1, SUIT, MAT.LEATHER);
-    mesh.tube(shoulder, elbow, .05, SUIT, MAT.LEATHER, 10, .043);
-    mesh.ellipsoid(elbow, [.046, .046, .046], 6, 10, 1, SUIT, MAT.LEATHER);
-    mesh.tube(elbow, wrist, .043, SUIT, MAT.LEATHER, 10, .034);
-  }
 }
 
 // Seats, harnesses and the crew's bodies (helmets are drawn separately so they can move).
@@ -419,7 +592,7 @@ export function cabin(mesh, crew = true, level = "high") {
     const cx = s * CREW_X;
     torso(mesh, cx, level);
     if (level !== "low") {
-      legs(mesh, cx, s < 0 ? [.10, -.16, .30] : [.09, -.19, .36]);
+      legs(mesh, cx, s < 0 ? [.10, -.16, .30] : [.09, -.19, .36], s < 0 ? [0, .3, 1] : [0, .55, .84]);
       hans(mesh, cx);
     }
     harness(mesh, cx, level);
@@ -663,8 +836,8 @@ export function interiorMirror(mesh, eye) {
       const hits = [
         [Math.min(throughPane(p, ray, rear), throughPane(p, ray, quarter(1)), throughPane(p, ray, quarter(-1))), null],
         [Math.min(...segments.map(s => hitTube(p, ray, s))), "#4c4e4a"],
-        [hitSphere(p, ray, [CREW_X, .675, -.35], .105), "#bdb9ad"],
-        [hitSphere(p, ray, [-CREW_X, .675, -.35], .105), "#bdb9ad"],
+        [hitSphere(p, ray, [CREW_X, .675, -.35], .12), "#bdb9ad"],
+        [hitSphere(p, ray, [-CREW_X, .675, -.35], .12), "#bdb9ad"],
         [Math.min(...[-1, 1].map(s => hitBox(p, ray, [s * CREW_X - .15, .25, -.60], [s * CREW_X + .15, .676, -.50]))), "#18191b"],
       ];
       const [t, color] = hits.reduce((a, b) => (b[0] < a[0] ? b : a));

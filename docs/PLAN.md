@@ -147,7 +147,7 @@ screenshots from fixed stations in `docs/shots/<milestone>/`, STATUS.md updated,
 - If size gets tight: a build-time GLSL/JS whitespace and identifier minifier (own code, no deps).
 - Final docs, credits, v2.0 tag.
 
-### M10 — Rally kit: everything an enthusiast expects to see *(done 2026-11-25: M10a–e; awaiting the user's verdict; `lookdev.py --kit`)*
+### M10 — Rally kit: everything an enthusiast expects to see *(done 2026-11-25: M10a–e, user: "the car looks good"; M10f dashboard + crew anatomy after "inflatable balloons"; `lookdev.py --kit`)*
 
 **Why:** an audit of close-up renders (cockpit, side window, rear window, top, wheel, underside)
 found the outside mostly complete. The inside is a road car with one passenger. There is no

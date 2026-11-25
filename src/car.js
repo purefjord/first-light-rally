@@ -2,7 +2,7 @@ import { MAT, modelMatrix, multiplyMatrices, vehicleLampLevel } from "./renderer
 import { CarGeometry } from "./car-geometry.js";
 import { bodyStations, profile, sidePoint, softenContact, topPoint } from "./car-surface.js";
 import { UNLOADED_RADIUS } from "./physics.js";
-import { cabin, cage, CREW_X, dashKit, GEAR_PIVOT, gearGate, gearLever, HANDBRAKE_PIVOT, handbrakeLever, HEAD_PIVOT, helmet, interiorMirror, TRIP, tripPoint, TUB, tub, wipers } from "./rally-kit.js";
+import { armMesh, cabin, cage, CREW_X, elbowMesh, FOREARM, UPPER_ARM, dashKit, GEAR_PIVOT, gearGate, gearLever, HANDBRAKE_PIVOT, handbrakeLever, HEAD_PIVOT, helmet, interiorMirror, TRIP, tripPoint, TUB, tub, wipers } from "./rally-kit.js";
 
 const paint = "#bf2e1c";
 const flarePaint = "#b82b1b";
@@ -303,7 +303,7 @@ function exterior(mesh, glass, detailed, driver = true) {
   else {
     planeBox(mesh, 0, .361, .584, 1.36, .15, .337, "#232827", MAT.LEATHER);
     cabin(mesh, true, "low");
-    for (const x of [-CREW_X, CREW_X]) mesh.ellipsoid([x, .675, -.35], [.092, .108, .103], 6, 10, 1, "#d9d5c8", MAT.PAINT);
+    for (const x of [-CREW_X, CREW_X]) mesh.ellipsoid([x, .675, -.345], [.108, .12, .124], 6, 10, 1, "#d9d5c8", MAT.PAINT);
   }
   fascia(mesh, glass, detailed);
   chassisDetails(mesh, detailed);
@@ -367,8 +367,7 @@ function glazing(mesh, glass, detailed) {
 }
 
 function cabinSilhouettes(mesh, driver) {
-  planeBox(mesh, 0, 0.363, 0.599, 1.40, 0.15, 0.343, "#202427", MAT.RUBBER);
-  planeBox(mesh, -0.37, 0.448, 0.487, 0.44, 0.16, 0.174, "#25292a", MAT.RUBBER);
+  dashboard(mesh);
   cabin(mesh, driver, "high");
 }
 
@@ -981,9 +980,9 @@ function cabinSunShade(mesh) {
   }
 }
 
-function cockpit(mesh) {
-  deck(mesh, 0.79, 2.16);
-  hoodDetails(mesh);
+// The road-car dash (kept by the user's choice): shell, demister, binnacle and gauges, centre
+// stack, vents and radio. Drawn in the cockpit and, since M10, in the detailed exterior.
+function dashboard(mesh) {
   const shell = [];
   for (const x of [-0.801, -0.719, -0.633, -0.161, 0.068, 0.365, 0.643, 0.743, 0.806]) {
     const lift = Math.abs(x) > 0.660 ? -0.046 : 0;
@@ -1046,6 +1045,12 @@ function cockpit(mesh) {
     disk(mesh, x, 0.205, 0.419, 0.0, 0.018, "#555349", MAT.LEATHER, -1, 20);
     disk(mesh, x, 0.205, 0.416, 0.010, 0.014, "#373a37", MAT.METAL, -1, 20);
   }
+}
+
+function cockpit(mesh) {
+  deck(mesh, 0.79, 2.16);
+  hoodDetails(mesh);
+  dashboard(mesh);
   planeBox(mesh, 0.169, -0.018, 0.252, 0.242, 0.222, 0.710, "#282c30", MAT.RUBBER);
   tube(mesh, [0.154, 0.102, 0.154], [0.146, 0.198, 0.184], 0.018, "#62615a", MAT.METAL, 8);
   tube(mesh, [.146, .180, .183], [.146, .218, .185], .031, "#2d312f", MAT.LEATHER, 12, .026);
@@ -1598,13 +1603,20 @@ export function createCar(renderer) {
   const suspensionMeshes = { strut: upload(coilover), arm: upload(controlArm) };
   const headlamps = upload(runningLights);
   const control = upload(steeringWheel);
-  const upperArm = upload(mesh => tube(mesh, [0, 0, 0], [0, 1, 0], .05, suit, MAT.LEATHER, 12, .043));
-  const forearm = upload(mesh => tube(mesh, [0, 0, 0], [0, 1, 0], .043, suit, MAT.LEATHER, 12, .033));
-  const joint = upload(mesh => mesh.ellipsoid([0, 0, 0], [.047, .047, .047], 7, 12, 1, suit, MAT.LEATHER));
+  // Lofted sleeves (rally-kit anatomy); each bone keeps the suit stripe on the arm's outer side.
+  const upperArm = upload(mesh => armMesh(mesh, UPPER_ARM));
+  const forearm = upload(mesh => armMesh(mesh, FOREARM));
+  const joint = upload(elbowMesh);
+  const boneMatrix = (from, to, outward) => {
+    const branch = sub(to, from), along = unit(branch);
+    const right = unit(sub(outward, scale(along, outward[0] * along[0] + outward[1] * along[1] + outward[2] * along[2])));
+    return new Float32Array([...right, 0, ...branch, 0, ...cross(right, along), 0, ...from, 1]);
+  };
   const arms = (body, steer) => [-1, 1].flatMap(side => {
     const { shoulder, elbow, wrist } = armPose(body, steer, side);
-    return [{ mesh: upperArm, model: segmentMatrix(shoulder, elbow) },
-      { mesh: forearm, model: segmentMatrix(elbow, wrist) },
+    const outward = [body[0] * side, body[1] * side, body[2] * side];
+    return [{ mesh: upperArm, model: boneMatrix(shoulder, elbow, outward) },
+      { mesh: forearm, model: boneMatrix(elbow, wrist, outward) },
       { mesh: joint, model: modelMatrix(elbow, 0, 0, 0) }];
   });
   const helmets = [upload(mesh => helmet(mesh, paint)), upload(mesh => helmet(mesh, "#2b56a0"))];
@@ -1650,6 +1662,15 @@ export function createCar(renderer) {
     });
   };
   const pointer = upload(needle);
+  const needles = (state, body) => [
+    [speedDial, (state.speed || 0) * 3.6],
+    [rpmDial, (state.rpm || 970) * 0.001],
+    [boostDial, state.boost || 0],
+  ].map(([dial, value]) => {
+    const size = (dial.radius - 0.014) / 0.080;
+    const local = modelMatrix([dial.x, dial.y, dial.z - 0.007], 0, 0, dialAngle(clamp(value / dial.max, 0, 1)), size);
+    return { mesh: pointer, model: multiplyMatrices(body, local), noShadow: true };
+  });
   const gears = Array.from({ length: 7 }, (_, gear) => upload(mesh =>
     strokes(mesh, gear < 1 ? "R" : String(gear), -.079, .310, .417, .013, "#aeb987", -1, MAT.EMISSIVE)));
   const shiftLamp = upload(mesh =>
@@ -1703,17 +1724,7 @@ export function createCar(renderer) {
         modelMatrix([0, 0, 0], 0, 0, (state.steer || 0) * 2.75));
       const steerModel = multiplyMatrices(body, steer);
       if (inside) {
-        const gauges = [
-          [speedDial, (state.speed || 0) * 3.6],
-          [rpmDial, (state.rpm || 970) * 0.001],
-          [boostDial, state.boost || 0],
-        ];
-        const animated = gauges.map(([dial, value]) => {
-          const size = (dial.radius - 0.014) / 0.080;
-          const ratio = clamp(value / dial.max, 0, 1);
-          const local = modelMatrix([dial.x, dial.y, dial.z - 0.007], 0, 0, dialAngle(ratio), size);
-          return { mesh: pointer, model: multiplyMatrices(body, local) };
-        });
+        const animated = needles(state, body);
         const gear = gears[clamp(state.gear || 0, 0, gears.length - 1)];
         const dash = [{ mesh: gear, model: body }];
         if ((state.rpm || 0) >= 6400) dash.push({ mesh: shiftLamp, model: body });
@@ -1737,7 +1748,7 @@ export function createCar(renderer) {
         light: mix(.25, 1.22, beam), noShadow: true });
       const crew = geometry === high && !detail
         ? [{ mesh: control, model: steerModel }, ...arms(body, steerModel), ...heads(state, body), ...controls(state, body),
-          ...trip(state, body)] : [];
+          ...trip(state, body), ...needles(state, body)] : [];
       return [{ mesh: detail?.parkedBody ?? geometry.coachwork, model: body }, ...crew, ...lights, ...restWheelPositions.flatMap((rest, index) => {
         const telemetry = state.wheels?.[index];
         const center = Number.isFinite(telemetry?.y)

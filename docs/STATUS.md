@@ -5,8 +5,8 @@ brakes, wing, driver, paint, glowing rotors); M7 FX mostly done (exhaust steam, 
 replay DoF, road vibration); M9 mostly done (lazy shader linking: cold start 5.85 → 5.1 s, warm
 1.3 s; README/RENDERING/VALIDATION/CREDITS rewritten for 2.0; tagged v2.0-rc1). Open: M8 sound
 (needs the user's ears) and the user's verdict on the look → then tag v2.0. M10 rally kit
-(user-requested 2026-11-25): M10 done (cage, crew, controls + tub, wipers + mirrors + cabin light, livery + exterior kit);
-awaiting the user's verdict on it.**
+(user-requested 2026-11-25): M10 done; user (2026-11-25): "the car looks good", the dashboard needed fixing and the crew
+"still look like inflatable balloons". Both addressed in M10f; awaiting their look at the crew.**
 603 KB / 1,400 KB. Tests green (qa-sim, qa-dynamics, node --test 10/10, qa-production),
 run times bit-identical (1:52.993 / 1:53.736 / 1:53.636). Whole frame 4.8 ms GPU median
 (p95 5.3) at 1080p on the Arc B580 (headless runs vary ±0.5 ms). Page ready ~4.7 s (was 2.55 s before M3: ~1.1 s shader compile, ~0.4 s trees +
@@ -222,6 +222,33 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b
   - **Gates:** times bit-identical, 16/16, qa-production green, GPU median 4.58 ms (scale 1), cold
     start 4.64–4.73 s, build 681.2 KB (M10 total +55.2 KB). Frames: `docs/shots/m10e/`
     (`lookdev.py --kit`).
+- **2026-11-25 (late)** — User verdict on M10: "the car looks good". They agreed the exterior
+  dashboard (two silhouette boxes) needed fixing, and said the crew "still look like inflatable
+  balloons". **M10f:**
+  - **Dashboard:** `dashboard()` is split out of `cockpit()` and drawn in the detailed
+    exterior too, with live needles.
+  - **Crew anatomy:** body parts are lofts (rounded superellipse cross-sections swept along a
+    bone), sized from 50th-percentile seated male anthropometry, replacing constant tubes and
+    ball joints. That covers the torso (pelvis, waist, ribcage, chest, sloped shoulders, neck),
+    arms (deltoid, biceps, forearm bulk, wrist, cuff), and legs (thigh, knee, calf, ankle)
+    with laced race boots.
+  - **Fabric folds:** at the inner elbow, the seated hip crease and belly, the armpits and above
+    the boots. Each fold is a cosine-weighted radius ripple with darkened valleys, and the limbs
+    are resampled finely where they fold.
+  - **Suit:** an 80s two-tone suit with red side stripes, white piping, a ribbed waist panel,
+    cuffs, collar and epaulettes.
+  - **Arms:** the driver's IK arms use per-bone matrices that keep the stripe outboard. The
+    co-driver's arms reach gloved hands whose fingers curl round the book's edge.
+  - **Helmets:** full-face shells with side, front and back radii (tapered neck opening,
+    distinct chin bar), a recessed eye port with a smoked visor and lip, pivot plates, edge
+    trim, and crown stripe plus lower band in the crew colour. Matte gelcoat (DIFFUSE): the
+    clear-coat paint model turned white shells into chrome. The visor is near-black PAINT, so it
+    is glossy smoked.
+  - **Fix:** the grime shader treated every separately moving mesh (helmets, arms) as a wheel part
+    and dusted it with brake grime. Nothing inside the cabin box gets grime now.
+  - **Gates:** times bit-identical, 16/16, qa-production green, GPU median 4.63 ms (scale 1),
+    cold start 4.69–4.75 s, build 692.2 KB. M10 total is +66 KB, over my 60 KB budget; the
+    hard limit is unaffected. Frames: `docs/shots/m10f/`.
 
 ## NEXT STEPS
 1. Start the server (from the project folder): `node tools/build.mjs; node tools/serve.mjs`

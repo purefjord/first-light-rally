@@ -926,6 +926,10 @@ float carGrimeMask(out vec3 albedo) {
   vec3 d = world - carFrame.xyz;
   vec3 p = vec3(dot(d, r), dot(d, u), dot(d, f));
   float h = p.y + 0.56;
+  // Nothing inside the cabin collects road grime: crew, cage, seats, levers. (Their separate
+  // meshes would otherwise read as wheel parts below and get brake dust.)
+  albedo = vec3(0.0);
+  if (abs(p.x) < 0.78 && p.y > -0.3 && p.y < 0.86 && p.z > -0.95 && p.z < 0.88) return 0.0;
   bool attached = distance(local, p) > 0.3;   // wheels, hubs, suspension
   // Rotated off the axes: value noise on an aligned lattice reads as squares.
   vec3 q = mat3(0.80, 0.36, -0.48, -0.48, 0.80, -0.36, 0.36, 0.48, 0.80) * (attached ? local * 1.7 : p);
