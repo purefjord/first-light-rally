@@ -296,6 +296,13 @@ export class Clouds {
       gl.deleteFramebuffer(this.target.buffer);
       gl.deleteTexture(this.target.texture);
     }
+    this.target = this.makeTarget(w, h);
+    this.width = w;
+    this.height = h;
+  }
+
+  makeTarget(w, h) {
+    const { gl } = this;
     const texture = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
@@ -308,18 +315,34 @@ export class Clouds {
     gl.bindFramebuffer(gl.FRAMEBUFFER, buffer);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    this.target = { texture, buffer };
-    this.width = w;
-    this.height = h;
+    return { texture, buffer };
   }
 
   // March the layer for the current view into the half-resolution target.
   render(view, atmosphere) {
-    const { gl } = this;
     this.resize(view.width, view.height);
     this.frame++;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.target.buffer);
-    gl.viewport(0, 0, this.width, this.height);
+    this.marchInto(this.target, this.width, this.height, view, atmosphere);
+  }
+
+  // The same clouds for one face of the reflection probe (square, 90 degrees, half resolution),
+  // so paint and glass reflect the sky the player sees rather than a flat stand-in layer. Each
+  // face is cached and re-marched only when asked (clouds are kilometres away and drift slowly).
+  renderProbe(view, atmosphere, size, face, refresh) {
+    this.probeTargets ??= [];
+    let target = this.probeTargets[face];
+    if (!target) {
+      target = this.probeTargets[face] = this.makeTarget(size, size);
+      refresh = true;
+    }
+    if (refresh) this.marchInto(target, size, size, view, atmosphere);
+    return target.texture;
+  }
+
+  marchInto(target, width, height, view, atmosphere) {
+    const { gl } = this;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target.buffer);
+    gl.viewport(0, 0, width, height);
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.BLEND);
     const u = this.march.uniforms;

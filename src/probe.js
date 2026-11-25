@@ -5,8 +5,10 @@
 // Křivánek & Colbert 2008). Glossy paint, glass, chrome and meltwater sample it.
 
 export const PROBE_UNIT = 14;
-const SIZE = 128;
-const LEVELS = 6;
+// 256 px faces: the clear coat samples mip ~0.4-1, and at 128 px the horizon, rails and cloud
+// edges in the paint were ~1.4 degrees per texel (soft). Seven levels keep the roughest at 4 px.
+const SIZE = 256;
+const LEVELS = 7;
 
 // GL cube-face orientation: forward axis, then the world directions of +x and
 // +y in normalised device coordinates for that face (from the cube-map spec).

@@ -4,7 +4,7 @@ import { DETAIL_METRES, DETAIL_PAD, DETAIL_SIZE, DETAIL_WIDTH, createMaterialDet
 import { carGeometryVertex } from './car-geometry.js';
 import { PostPipeline } from './post.js';
 import { Atmosphere, atmosphereGLSL, atmosphereUniforms } from './atmosphere.js';
-import { EnvironmentProbe, PROBE_UNIT } from './probe.js';
+import { EnvironmentProbe, FACES, PROBE_UNIT } from './probe.js';
 import { Clouds } from './clouds.js';
 import { Spindrift } from './spindrift.js';
 import { terrainDepthVertex, terrainFieldsGLSL, terrainUniforms, terrainVertex } from './terrain.js';
@@ -744,7 +744,7 @@ vec3 environmentReflection(vec3 ray, float blur) {
   if (probeReady > 0.5) {
     // Callers pass blur = 0.026 + 0.58 * roughness^2.
     float roughness = sqrt(clamp((blur - 0.026) / 0.58, 0.0, 1.0));
-    return textureLod(environmentMap, ray, roughness * 5.0).rgb;
+    return textureLod(environmentMap, ray, roughness * 6.0).rgb;   // probe.js LEVELS - 1
   }
   // The probe is captured before the first lit pass, so this only covers a failed
   // capture. A plain horizon gradient keeps fxc from inlining the analytic sky at
@@ -2039,8 +2039,18 @@ export class Renderer {
     const { probe } = this;
     const v = camera.vehicle;
     const center = v ? [v.x, (v.y ?? 0) + 1.15, v.z] : camera.eye.slice();
+    // The probe's face of the volumetric clouds first (it binds its own framebuffer): half
+    // resolution, re-marched every fourth cycle of the cube.
+    if (probe.face === 0) this.probeCycle = (this.probeCycle ?? -1) + 1;
+    const half = probe.size >> 1;
+    const clouds = this.clouds && {
+      texture: this.clouds.renderProbe({ eye: center, sun, forward: FACES[probe.face].forward,
+        right: FACES[probe.face].right, up: FACES[probe.face].up, tanWide: 1, tanHalf: 1 },
+        this.atmosphere, half, probe.face, this.probeCycle % 4 === 0),
+      size: probe.size,
+    };
     const face = probe.beginFace();
-    this.drawDistantView(camera, drawables, sun, fog, center, face, 1, 1);
+    this.drawDistantView(camera, drawables, sun, fog, center, face, 1, 1, undefined, clouds);
     probe.advance();
   }
 
@@ -2066,7 +2076,7 @@ export class Renderer {
     target.valid = true;
   }
 
-  drawDistantView(camera, drawables, sun, fog, center, face, tanHalf, aspect, terrainRange = .3) {
+  drawDistantView(camera, drawables, sun, fog, center, face, tanHalf, aspect, terrainRange = .3, clouds = null) {
     const { gl } = this;
     const vp = viewProjection(center, face.right, face.up, face.forward, tanHalf, aspect, 0.25, 6000);
     // Frustum culling (inward side-plane normals); a box or sphere is out when wholly behind one.
@@ -2125,7 +2135,12 @@ export class Renderer {
     gl.uniformMatrix4fv(sky.unjittered, false, IDENTITY);
     gl.uniformMatrix4fv(sky.previousSky, false, IDENTITY);
     gl.uniform1i(sky.cloudMap, 5);
-    gl.uniform3f(sky.cloudControl, 0, 0, 0);
+    if (clouds) {
+      gl.activeTexture(gl.TEXTURE5);
+      gl.bindTexture(gl.TEXTURE_2D, clouds.texture);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.uniform3f(sky.cloudControl, 1, 1 / clouds.size, 1 / clouds.size);
+    } else gl.uniform3f(sky.cloudControl, 0, 0, 0);
     this.atmosphere.apply(sky, center[1]);
     gl.bindVertexArray(this.skyVAO);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
