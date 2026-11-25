@@ -94,6 +94,12 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b
   AudioWorklet; loads from blob: or, on file://, a data: URL. Cost 1.8 % of one audio-thread
   block. Loudness within ~1 dB of v1.5, octave balance matched. A/B WAVs sent to the user —
   **awaiting their ear**.
+  M8b: `src/reverb.js` generates two impulse responses (seeded): valley = ten smeared rock-face
+  echoes 0.19–2.8 s with spreading and ISO 9613-1-style air absorption; gallery = diffuse
+  0.95 s T30 decay with wall–ceiling flutter, highs dying faster. ConvolverNodes fed from the
+  tail engine before distance attenuation. Measured DRR (engine solo): chase open +11…+17 dB,
+  gallery +3 dB; trackside far cars go reverberant (−2…−10 dB), as outdoors. Offline render
+  cost went from 19× to 10.6× real time (convolution).
 
 ## NEXT STEPS
 1. Start the server (from the project folder): `node tools/build.mjs; node tools/serve.mjs`

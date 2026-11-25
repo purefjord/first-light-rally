@@ -1,12 +1,13 @@
 import { VehicleAcoustics } from './acoustics.js';
 import { engineWorkletSource } from './engine-voice.js';
+import { impulseBuffer } from './reverb.js';
 
 const clamp = (value, low = 0, high = 1) => Math.max(low, Math.min(high, value));
 
 function gain(context, output, value = 0) {
   const node = context.createGain();
   node.gain.value = value;
-  node.connect(output);
+  if (output) node.connect(output);
   return node;
 }
 
@@ -188,6 +189,18 @@ export class RallyAudio {
     motor.connect(pipe);
     pipe.connect(filter(context, 'lowpass', 1480, pipeGain, .68));
     const gallery = makeGallery(context, motor, stage);
+    // Late sound from the surroundings, fed before distance attenuation so a far car
+    // still excites the valley: generated rock-face echoes outside, a diffuse tail inside.
+    const spaces = ['valley', 'gallery'].map(kind => {
+      const send = gain(context, null);
+      const room = context.createConvolver();
+      room.normalize = false;
+      room.buffer = impulseBuffer(context, kind);
+      shell.connect(send);
+      send.connect(room);
+      room.connect(stage);
+      return { kind, send, room };
+    });
     const exhaust = gain(context, motor, 1.8);
     const powerGain = gain(context, motor);
     const coastGain = gain(context, motor);
@@ -230,7 +243,7 @@ export class RallyAudio {
       context, master, limiter, stage, tailPan, tailLevel, shell, chest, motor, pipeGain, gallery,
       powerGain, coastGain, power, coast, bayPan, bayLevel, runnerGain, runner, induction, valves,
       valveLevel, turbine, blades, turboGain, gearGain, gearMesh, diffGain, differential,
-      noise, airGain, airFilter, air, absGain, windGain, windPan, wind, tires, exhaust, intake,
+      noise, airGain, airFilter, air, absGain, windGain, windPan, wind, tires, exhaust, intake, spaces,
     });
     if (this.physicalEngine) this.ready = this.attachEngine(context);
     return true;
@@ -362,6 +375,10 @@ export class RallyAudio {
     set(this.windGain.gain, mix.turbulence.level, .095);
     set(this.windPan.pan, mix.turbulence.pan, .082);
 
+    for (const space of this.spaces) {
+      const level = this.reverb === false ? 0 : space.kind === 'gallery' ? mix.reverb.gallery : mix.reverb.valley;
+      set(space.send.gain, level, .25);
+    }
     for (const tap of this.gallery) {
       const echo = mix.gallery[tap.name];
       set(tap.level.gain, echo?.gain ?? 0, .072);

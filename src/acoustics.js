@@ -336,6 +336,10 @@ export class VehicleAcoustics {
       cutoff: 420 + speed * 43,
       pan: !trackside ? clamp(-sideslip / 26, -.21, .21) * (1 - gallery.amount * .48) : 0 },
       gallery,
+      // Late reverberation sends (pre-distance). Inside the cockpit the cabin shields most of it.
+      // A trackside microphone far from the car still hears less of the space than one beside it.
+      reverb: { valley: (1 - gallery.amount) * (cockpit ? .012 : .028) * (trackside ? Math.sqrt(40 / (40 + rear.distance)) : 1),
+        gallery: gallery.amount * (cockpit ? .006 : .013) },
       tires,
       events,
     };

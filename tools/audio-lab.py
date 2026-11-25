@@ -33,6 +33,7 @@ window.renderTrace = async (trace, options) => {
   const context = new OfflineAudioContext(2, Math.ceil((count / 60 + .6) * %d), %d);
   const audio = new RallyAudio();
   audio.physicalEngine = !options.legacy;
+  if (options.dry) audio.reverb = false;
   audio.createGraph(context);
   const engine = (await audio.ready) || audio.engineError || false;
   if (options.solo === 'engine') {
@@ -254,6 +255,7 @@ def main():
     parser.add_argument("--name", default="")
     parser.add_argument("--legacy", action="store_true", help="render the v1.5 periodic-wave engine")
     parser.add_argument("--solo", choices=["engine"], help="mute tyres, wind and driveline")
+    parser.add_argument("--dry", action="store_true", help="no late reverb sends")
     args = parser.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -263,12 +265,12 @@ def main():
     begin = int(args.start * 60)
     end = begin + int(args.seconds * 60) if args.seconds else None
     trace["frames"] = trace["frames"][begin:end]
-    options = {"view": args.view, "legacy": args.legacy, "solo": args.solo}
+    options = {"view": args.view, "legacy": args.legacy, "solo": args.solo, "dry": args.dry}
     if args.view == "trackside":
         mid = trace["frames"][len(trace["frames"]) // 2]
         options["post"] = [mid["x"] + mid["rightX"] * 7, mid["y"] + 1.6, mid["z"] + mid["rightZ"] * 7]
         options["right"] = [-mid["rightZ"], mid["rightX"]]
-    name = args.name or (("sweep" if args.sweep else trace.get("line", "run")) + "-" + args.view + ("-legacy" if args.legacy else "") + ("-" + args.solo if args.solo else ""))
+    name = args.name or (("sweep" if args.sweep else trace.get("line", "run")) + "-" + args.view + ("-legacy" if args.legacy else "") + ("-" + args.solo if args.solo else "") + ("-dry" if args.dry else ""))
     wall = time.time()
     audio, stats = render(trace, options)
     write_wav(out / f"{name}.wav", audio)
