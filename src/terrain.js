@@ -453,14 +453,23 @@ Ground terrainGround(vec3 p) {
   float windward = dot(broad.xz, vec2(0.774, 0.633));
   float steep = 1.0 - smoothstep(0.55, 0.85, broad.y);
   float gully = max(0.0, -ridge) * relief;
+  // On steep faces snow lies in runnels down the fall line, not in round patches: noise on the
+  // dominant side plane, stretched ~7x vertically (planeNoise's two octaves give the fine runnels).
+  // No direction field, so no swirls where the fall line turns around a knoll; one call keeps
+  // the terrain shader's compile time in budget.
+  vec2 side = w.x > w.z ? vec2(p.z + 31.0, p.y * 0.14) : vec2(p.x - 57.0, p.y * 0.14);
+  float streak = steep > 0.02 ? planeNoise(side, 0.07, footprint) : 0.5;
+  float iso = 1.0 - 0.85 * steep;
   float cover = hold - 0.26 * max(0.0, ridge) * relief
     + 0.26 * hollow * (1.0 - 0.6 * steep) - 0.14 * windward - 0.45 * crag
-    + 0.18 * (n1 - 0.5) + 0.14 * (n2 - 0.5) + 0.10 * (n3 - 0.5) + 0.05 * (n4 - 0.5);
+    + iso * (0.18 * (n1 - 0.5) + 0.14 * (n2 - 0.5) + 0.10 * (n3 - 0.5)) + 0.05 * (n4 - 0.5)
+    + steep * 0.55 * (streak - 0.5);
   // Couloirs: avalanche snow fills the gullies even on steep faces.
   cover += gully * (0.30 + 0.55 * steep * smoothstep(0.35, 0.7, n2 * 0.6 + n1 * 0.4));
   // Ledges on steep faces: where the fine normal is flatter, snow sticks.
   cover += 0.12 * smoothstep(0.80, 0.95, n.y) * (1.0 - hold);
-  float snow = smoothstep(0.45, 0.55, cover);
+  // Steep faces hold a thinner, patchier cover: a softer edge reads as dusting, not a cut-out.
+  float snow = smoothstep(0.45 - 0.05 * steep, 0.55 + 0.10 * steep, cover);
 
   // Gneiss: gently dipping, strongly warped layers that show mostly on faces,
   // filtered by their own screen-space frequency so they never alias.
