@@ -1,17 +1,16 @@
 # Status
 
-**State (2026-11-25, handoff): v2.0 tagged; everything after it is post-2.0 polish, all committed.
-M0-M10 done. Post-2.0 this session: snow sound/ruts/roost, spindrift, headlight beams, glass
-grime, steep-face snow, crew seams + visor fix, road-edge teeth, stone pines, roadside stones,
-sun-through-cloud fix + volumetric cloud lighting, reflection probe with real clouds at 256 px,
-car realism research (`docs/research/car-realism-2026-11-25.md`, nothing acted on yet).
-**Next task: M11 body proportions** (user: the car "looks a bit like a toy"; see PLAN M11 and
-NEXT STEPS 3). dist 735 KB / 1,400 KB. Tests green at handoff: qa-sim times bit-identical
-(1:52.993 / 1:53.736 / 1:53.636), `node --test` 17/17, qa-production OK. GPU ~4.87 ms median
-(1080p, Arc B580, `?scale=1`). **Cold start ~4.95-5.05 s vs the 5 s budget** (link times add up
-serially on this machine; every inlined noise/density call costs ~30-80 ms).
-Owed by the user: ear verdict on the engine pack; verdict on trees and the M5 road.**
-Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b,m5c,m6a,m6b,m6c,m6d,m6f,m7a,m7b}/` (m2 = before M3).
+**State (2026-11-25, M11 session): v2.0 tagged; post-2.0 polish committed. M0-M10 done.
+M11 body proportions, first pass done (commit `d8adecc`):** beltline +10 cm, crisp shoulder crease,
+flatter deck, blistered arches, C-pillar sail + black B-pillar, true R16 wheels (dished, 296 mm
+disc). Before/after: `docs/shots/m11/compare.jpg`. **Awaiting the user's eye: does it still read
+as a toy?** dist 741 KB / 1,400 KB. Gates green: qa-sim times bit-identical (1:52.993 / 1:53.736 /
+1:53.636), `node --test` 17/17, qa-production OK, kit fit test incl. sight lines. GPU 4.81 ms
+median (1080p, Arc B580, `?scale=1`). **Cold start 5.3-5.4 s, over the 5 s budget, but the
+untouched v2.0 build measures the same today (5.37/5.40 s; 4.95 at the last handoff): machine or
+browser drift, not M11.** Re-baseline or win back ~0.4 s before the next shader-heavy change.
+Owed by the user: M11 verdict; ear verdict on the engine pack; verdict on trees and the M5 road.**
+Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b,m5c,m6a,m6b,m6c,m6d,m6f,m7a,m7b,m11}/` (m2 = before M3).
 
 ## Session log
 - **2026-11-24** — Took ownership of v1.5 (Codex build) from Downloads; git baseline `e1ef7b2`.
@@ -347,6 +346,24 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b
   `docs/research/car-realism-2026-11-25.md`: believable overall; ABS (physics) and a 1.64 m track
   (period 1.46-1.51) are the physics anachronisms; wheel/brake drawing reads 18 in / 400 mm vs the
   R16 label; cage detail misses vs Art 253-8. No changes made from it yet.
+- **2026-11-25 (M11)** — User: "continue pls make it amazing". M11 in one pass; the M11a study was
+  done as real renders instead of silhouettes (`docs/shots/m11/`). **Body** (`car-surface.js`;
+  CPU and GLSL are built from the same constants): deck +10 cm through the cabin, tapering to 0 at
+  the nose and tail (wedge bonnet, taller boot). The top half-width is pulled in to ~0.77 so the
+  glass meets the sill. The shoulder is now a sloped top (deck to a crease 5.8 cm lower) and a
+  superellipse turn (n = 5, `CREASE*`), replacing the 10 cm quarter-round. Deck crown 0.028 → 0.014.
+  `FLARE` blisters the lower side 3 cm around each arch (full within r + 2 cm, gone by r + 15 cm),
+  with a rolled lip. **Glass** is now data in car-surface: the v2.0 corners slide up their own
+  pillar lines onto the belt (`onBelt`), so the roof, headers, cage and the renderer's
+  windscreen-plane cabin mask are unchanged. `screen`/`backlight` are imported by the rally-kit
+  wipers and `test-kit.mjs`. The quarter light stops half way back and a painted sail closes the
+  C-pillar; satin-black B-pillar applique. The sill is a strip that follows the deck (it was one
+  planar quad). Door cards, cockpit trims, mirrors (`BELT_LIFT`) and the wing (+5.6 cm) moved with
+  it. **Wheels (M11e):** rim flange 0.215 m (R16), 215/60 sidewall, spokes fall from the lip to a
+  recessed hub (dished). Rim and disc radii are scaled by `RIM` 0.885 / `DISC` 0.74 (296 mm); the
+  caliper, inspection hub, sidewall lettering and the shader's rotor-glow and brake-dust radii
+  follow. Gotcha: a node heredoc that writes GLSL or markdown must escape template `${`.
+  Not done from PLAN M11: squarer plan-view corners, blunter nose, wing restyle, paint variation.
 
 ## NEXT STEPS
 1. Start the server (from the project folder): `node tools/build.mjs; node tools/serve.mjs`
@@ -354,10 +371,10 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b
 2. Baseline frames before touching anything:
    `uv run --with playwright --with pillow python tools/lookdev.py <scratchpad>/look-before`
    then read `<out>/sheet.jpg`.
-3. **NEXT TASK: M11 body proportions (docs/PLAN.md M11).** User: the car "looks a bit like a toy
-   car in its shape and silhouette"; approved fixing it. Start with M11a: a side-by-side
-   proportion study (beltline up ~12-15 cm, glasshouse ~1/3 of the height) for the user to judge
-   before the cabin refit.
+3. **M11 first pass is done: ask the user whether the car still reads as a toy** (show
+   `docs/shots/m11/compare.jpg`). Remaining M11 items, if wanted: squarer plan-view corners
+   (bodyStations width taper at the ends), a blunter nose, wing restyle, subtle paint variation.
+   Car views for this: `--view` side/front34/rear34 below; `lookdev.py OUT --kit` for close-ups.
 4. **Ask for a verdict on the trees (commit `41c339a`) and the M5 road** — neither judged by the
    user yet. Fix anything they flag first.
 5. **v2.0 is tagged.** The user still owes an ear verdict on the engine listening pack (rendered

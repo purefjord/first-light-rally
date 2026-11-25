@@ -237,7 +237,7 @@ marks are used.
 
 One commit per phase.
 
-### M11 — Body proportions: from toy to car *(next; approved 2026-11-25)*
+### M11 — Body proportions: from toy to car *(first pass done 2026-11-25: crease, deck, belt, flares, R16 wheels; awaiting verdict)*
 User: "It looks a bit like a toy car in its shape and silhouette." Diagnosis (side/front/3-4
 renders + the body tables in `car-surface.js` / `car.js`):
 1. **Shallow body side, tall glasshouse (main cause).** Beltline (side-glass sill, ~deck height
