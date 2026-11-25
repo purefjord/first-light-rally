@@ -2,12 +2,15 @@
 
 Single-car, 3 km time trial down Blackglass Pass in the Varden S4 Turbo. The
 stage runs offline in a desktop browser with WebGL 2 and Web Audio.
-The build is limited to 1,400,000 bytes (2.0 is about 603 KB). It ships code and
+The build is limited to 1,400,000 bytes (2.0 is about 701 KB). It ships code and
 markup only. The browser generates the sky, terrain, trees, textures, meshes,
 material fields and audio at runtime; GLSL builds and shades the car. Version 2.0
 rebuilds the picture (HDR, physical sky, GPU terrain, treeline forest, road-space
-asphalt, a detailed car, camera effects). The driving and timing are unchanged
-from 1.5.
+asphalt, a detailed car, camera effects) and the sound (a physically modelled
+engine voice, generated valley and gallery reverb). The car carries a full 1980s
+rally fit-out: safety cage, bucket seats and harnesses, driver and co-driver with
+pace notes, rally controls, trip meter, a live interior mirror and event livery.
+The driving and timing are unchanged from 1.5.
 
 ## Launch from source
 

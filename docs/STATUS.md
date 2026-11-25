@@ -5,8 +5,9 @@ brakes, wing, driver, paint, glowing rotors); M7 FX mostly done (exhaust steam, 
 replay DoF, road vibration); M9 mostly done (lazy shader linking: cold start 5.85 → 5.1 s, warm
 1.3 s; README/RENDERING/VALIDATION/CREDITS rewritten for 2.0; tagged v2.0-rc1). Open: M8 sound
 (needs the user's ears) and the user's verdict on the look → then tag v2.0. M10 rally kit
-(user-requested 2026-11-25): M10 done; user (2026-11-25): "the car looks good", the dashboard needed fixing and the crew
-"still look like inflatable balloons". Both addressed in M10f; awaiting their look at the crew.**
+(user-requested 2026-11-25): M10 done (M10f–g crew rework after user feedback). **v2.0 tagged 2026-11-25**: user said the car
+looks good and to assume the engine is good until they can listen. Next (agreed): snow/slush tyre
+sound + ruts off the asphalt.**
 603 KB / 1,400 KB. Tests green (qa-sim, qa-dynamics, node --test 10/10, qa-production),
 run times bit-identical (1:52.993 / 1:53.736 / 1:53.636). Whole frame 4.8 ms GPU median
 (p95 5.3) at 1080p on the Arc B580 (headless runs vary ±0.5 ms). Page ready ~4.7 s (was 2.55 s before M3: ~1.1 s shader compile, ~0.4 s trees +
@@ -277,10 +278,11 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b
    then read `<out>/sheet.jpg`.
 3. **Ask for a verdict on the trees (commit `41c339a`) and the M5 road** — neither judged by the
    user yet. Fix anything they flag first.
-4. **Ask the user**: verdict on M10 (the rally kit: `lookdev.py OUT --kit`), on the look (trees,
-   road, car, effects), and on the M8a engine A/B
-   (they judge by ear; re-render clips with tools/audio-lab.py). M8 next: tyres on snow/slush/
-   asphalt as physical contact noise, wind, generated reverb for gallery and valley. Then tag v2.0. Cold start is 4.6 s (M9c). M7 leftovers: spindrift off
+4. **v2.0 is tagged.** The user still owes an ear verdict on the engine listening pack (rendered
+   with `audio-trace.mjs --flat` + audio-lab, sent 2026-11-25); treat as good until then.
+   **Agreed next:** tyres on snow/slush as physical contact noise, and snow/slush ruts off the
+   asphalt (see M5 leftovers below). Then optional: spindrift, headlight cones, glass grime, crew
+   detail (seams, balaclava), older scenery leftovers. Cold start is 4.6 s (M9c). M7 leftovers: spindrift off
    ridges, volumetric headlight cones in mist/gallery. M6 leftovers: tyre sidewall lettering
    outside inspection, glass grime. Car views (also `aim`/`from` car-local, e.g.
    `{"s":200,"view":"trackside","from":[-1.9,-0.2,1.9],"aim":[-0.85,-0.25,1.24],"fov":0.45}` = left

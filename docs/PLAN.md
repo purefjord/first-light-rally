@@ -135,13 +135,13 @@ screenshots from fixed stations in `docs/shots/<milestone>/`, STATUS.md updated,
 - Physically based lens flare from the low sun; depth of field in replay cameras; road-driven
   camera shake; replay director polish.
 
-### M8 — Sound (needs your ears) *(M8a 2026-11-25: audio lab + waveguide engine worklet; awaiting the user's ear)*
+### M8 — Sound (needs your ears) *(done 2026-11-25: engine worklet, reverb, speed laws; user: "assume good" until they can listen — listening pack via audio-trace --flat)*
 - Physically motivated engine: firing-order pulses through intake/exhaust resonators, turbo
   spool and blow-off, transmission whine, tyres on snow/slush/asphalt, wind, generated reverb
   responses for the gallery and valley.
 - I can analyse spectra but can't judge by ear. **You are the arbiter**, same as WAKE.
 
-### M9 — Scale & ship *(mostly done 2026-11-25: lazy/parallel shader linking, cold start 5.1 s; presets + adaptive resolution already existed; docs/credits for 2.0; v2.0-rc1 tagged, v2.0 after M8 + user verdict)*
+### M9 — Scale & ship *(mostly done 2026-11-25: lazy/parallel shader linking, cold start 5.1 s; presets + adaptive resolution already existed; docs/credits for 2.0; v2.0 tagged 2026-11-25)*
 - Presets + dynamic resolution via TAA; parallel shader compile + a proper loading sequence;
   startup ≤ 5 s on mid-range. SwiftShader stays a "it runs" check.
 - If size gets tight: a build-time GLSL/JS whitespace and identifier minifier (own code, no deps).
