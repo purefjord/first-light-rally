@@ -38,6 +38,20 @@ STATIONS = [
     ("vista",       dict(s=1260, view="chase", eye=[300, 380, 200], target=[900, 430, 2300], fov=0.9)),
 ]
 
+# M10 rally-kit close-ups (--kit): every part at the distance where an enthusiast would look.
+KIT_STATIONS = [
+    ("kit-cockpit",  dict(s=1150, view="cockpit")),
+    ("kit-front",    dict(s=200, view="trackside", **{"from": [0, 0.9, 3.9], "aim": [0, 0.35, 0.5], "fov": 0.6})),
+    ("kit-left",     dict(s=200, view="trackside", **{"from": [-1.4, 1.05, 0.1], "aim": [0.1, -0.1, 0.0], "fov": 0.95})),
+    ("kit-right",    dict(s=200, view="trackside", **{"from": [1.4, 1.05, 0.0], "aim": [-0.1, -0.1, 0.0], "fov": 0.95})),
+    ("kit-rear",     dict(s=200, view="trackside", **{"from": [0, 1.2, -4.2], "aim": [0, 0.25, -1.6], "fov": 0.6})),
+    ("kit-roof",     dict(s=200, view="trackside", **{"from": [-1.2, 1.9, 1.6], "aim": [0, 0.8, 0.1], "fov": 0.6})),
+    ("kit-inside",   dict(s=200, view="trackside", **{"from": [0.0, 0.45, 0.55], "aim": [0.0, 0.35, -0.5], "fov": 1.2})),
+    ("kit-names",    dict(s=200, view="trackside", **{"from": [2.4, 0.8, -1.0], "aim": [0.7, 0.5, -0.95], "fov": 0.35})),
+    ("kit-marks",    dict(s=200, view="trackside", **{"from": [-1.3, 1.1, 1.6], "aim": [-0.55, 0.3, 0.9], "fov": 0.35})),
+    ("kit-wheel",    dict(s=200, view="trackside", at=201.6, side=-2.3, height=0.45, fov=0.32)),
+]
+
 
 def main():
     ap = argparse.ArgumentParser()
@@ -53,6 +67,7 @@ def main():
     ap.add_argument("--debug", type=lambda s: [int(v) for v in s.split(",")], default=[],
                     help="also capture debug views: 1 motion, 2 AO, 3 probe panorama, 4 probe mip 3")
     ap.add_argument("--marks", default="", help="lay a fixed-step QA run's tyre marks first (dry/wet/wide)")
+    ap.add_argument("--kit", action="store_true", help="run the M10 rally-kit close-up set instead of the stations")
     ap.add_argument("--view", action="append", default=[],
                     help='ad-hoc station NAME=JSON photo params (repeatable); with only --view, '
                          'no built-in stations run, e.g. --view tree=\'{"s":1500,"eye":[0,1,0],"target":[1,1,0]}\'')
@@ -61,7 +76,8 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     wanted = set(filter(None, args.only.split(",")))
     extra = [(v.split("=", 1)[0], json.loads(v.split("=", 1)[1])) for v in args.view]
-    stations = [] if extra and not wanted else [s for s in STATIONS if not wanted or s[0] in wanted]
+    pool = KIT_STATIONS if args.kit else STATIONS
+    stations = [] if extra and not wanted else [s for s in pool if not wanted or s[0] in wanted]
     stations += extra
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True, channel=args.channel,

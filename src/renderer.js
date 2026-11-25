@@ -155,7 +155,9 @@ export function multiplyMatrices(a, b) {
 }
 
 // Interior-mirror target: 640 x 256 HDR, 38 x 16 degrees, looking straight back.
-const REAR_VIEW_UNIT = 12;
+// Units 0-18 are taken (10-13 are the atmosphere LUTs, 5-9 post, 14 probe, 15-18 clouds,
+// terrain and spray); WebGL 2 guarantees at least 32 combined units.
+const REAR_VIEW_UNIT = 19;
 function createRearView(gl) {
   const width = 640, height = 256;
   const color = gl.createTexture();

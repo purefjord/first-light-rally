@@ -126,6 +126,9 @@ const type = {
   F: [[0,0,0,1],[0,1,1,1],[0,.53,.8,.53]], I: [[0,1,1,1],[.5,1,.5,0],[0,0,1,0]],
   L: [[0,1,0,0],[0,0,1,0]],
   "/": [[0,0,1,1]], "–": [[0,.5,1,.5]],
+  G: [[1,1,0,1],[0,1,0,0],[0,0,1,0],[1,0,1,.45],[1,.45,.55,.45]], Y: [[0,1,.5,.5],[1,1,.5,.5],[.5,.5,.5,0]],
+  W: [[0,1,.22,0],[.22,0,.5,.62],[.5,.62,.78,0],[.78,0,1,1]], J: [[1,1,1,.2],[1,.2,.8,0],[.8,0,.2,0],[.2,0,0,.22]],
+  Z: [[0,1,1,1],[1,1,0,0],[0,0,1,0]], ".": [[.42,0,.58,0],[.42,.1,.58,.1]], "+": [[.5,.2,.5,.8],[.2,.5,.8,.5]],
 };
 
 const digitSegments = [
@@ -293,7 +296,8 @@ function exterior(mesh, glass, detailed, driver = true) {
     mirror(mesh, side);
   }
   planeBox(mesh, 0, -.310, 0, 1.57, .038, 3.82, trim, MAT.RUBBER);
-  glazing(mesh, glass, detailed);
+  const glassSurfaces = glazing(mesh, glass, detailed);
+  if (detailed) livery(mesh, glassSurfaces);
   cage(mesh, !detailed ? "low" : driver ? "high" : "inspection");
   if (detailed) cabinSilhouettes(mesh, driver);
   else {
@@ -309,6 +313,7 @@ const screen = [[-0.752, 0.317, 0.854], [0.752, 0.317, 0.854], [0.588, 0.787, 0.
 const backlight = [[0.729, 0.29, -1.535], [-0.729, 0.29, -1.535], [-0.566, 0.744, -0.646], [0.566, 0.744, -0.646]];
 
 function glazing(mesh, glass, detailed) {
+  const quarters = [];
   pane(mesh, glass, screen, [0.27, 0.32, 0.30, 0.40], 0.952, 0.038, detailed);
   const rear = pane(mesh, glass, backlight, [0.19, 0.28, 0.26, 0.54], 0.947, 0.031, detailed);
   // Fine copper traces are bonded inside the rear glass, below the reflection.
@@ -349,7 +354,7 @@ function glazing(mesh, glass, detailed) {
     const front = [p(0.754, 0.307, 0.852), p(0.588, 0.824, 0.191), p(0.569, 0.798, -0.529), p(0.779, 0.288, -0.697)];
     const rear = [p(0.78, 0.288, -0.708), p(0.569, 0.797, -0.541), p(0.567, 0.770, -0.675), p(0.797, 0.278, -1.442)];
     pane(mesh, glass, side > 0 ? front.reverse() : front, [0.24, 0.31, 0.29, 0.49], 0.925, 0.015, detailed);
-    pane(mesh, glass, side > 0 ? rear.reverse() : rear, [0.20, 0.29, 0.27, 0.59], 0.902, 0.011, detailed);
+    quarters.push([pane(mesh, glass, side > 0 ? rear.reverse() : rear, [0.20, 0.29, 0.27, 0.59], 0.902, 0.011, detailed), side]);
     const sill = [p(0.752, 0.317, 0.854), p(0.796, 0.296, -1.447), p(0.817, 0.269, -1.467), p(0.804, 0.291, 0.816)];
     mesh.quad(...(side > 0 ? sill.reverse() : sill), brightPaint, MAT.PAINT);
     tube(mesh, p(0.748, 0.325, 0.844), p(0.589, 0.796, 0.197), 0.019, paint, MAT.PAINT, 10);
@@ -358,6 +363,7 @@ function glazing(mesh, glass, detailed) {
     tube(mesh, p(0.578, 0.794, 0.185), p(0.569, 0.763, -0.653), 0.008, "#4e302a", MAT.RUBBER, 8);
   }
   wipers(mesh, detailed ? "high" : "low");
+  return { quarters, backlight: rear };
 }
 
 function cabinSilhouettes(mesh, driver) {
@@ -1059,6 +1065,7 @@ function cockpit(mesh) {
   mesh.quad([-0.56,0.813,-0.81], [-0.56,0.813,0.235], [0.56,0.813,0.235], [0.56,0.813,-0.81],
     "#484841", MAT.LEATHER, [0,-1,0]);
   interiorMirror(mesh, eyePoint);
+  windscreenBanner(mesh, true);
   wipers(mesh, "high");
 }
 
@@ -1397,6 +1404,10 @@ function inspectionTire(mesh, travel, labelSide) {
     const dots = [[-.014, a - .012], [.014, a + .012], [.014, a + .023], [-.014, a - .001]];
     mesh.quad(...dots.map(([x, theta]) => surface(x, theta)), "#202522", MAT.TIRE);
   }
+  tireLettering(mesh, travel, labelSide);
+}
+
+function tireLettering(mesh, travel, labelSide) {
   const sideGlyph = (a, lower = false) => (x, y) => {
     const r = lower ? .295 - y : .272 + y;
     const angle = a + (lower ? -1 : 1) * labelSide * x / r;
@@ -1412,6 +1423,151 @@ function inspectionTire(mesh, travel, labelSide) {
     mesh.triangle(p(.280, at - .030), p(.280, at + .030), p(.293, at),
       "#5e625a", MAT.TIRE, [1, 0, 0]);
   }
+}
+
+
+// ---- M10e: event livery and exterior rally kit -------------------------------------------------
+// All names and marks are invented for the stage (the event, the maker, the crew). The two FIA
+// markings are the regulation symbols, not brands. Text runs the way a viewer outside reads it:
+// towards the front on the right flank, the rear on the left, -x from the front, +x from behind.
+const screenSurface = curvedPane(screen, .038);
+const CREW_NAMES = [["A.NORDH", "0+"], ["J.VIKMAN", "A+"]];
+
+function windscreenBanner(mesh, inside = false) {
+  const v0 = .868, v1 = .975, rows = 12;
+  const band = [v0, v1].map(v => Array.from({ length: rows + 1 }, (_, i) => screenSurface(.02 + .96 * i / rows, v, inside ? .0006 : .0018)));
+  smoothGrid(mesh, inside ? [band[1], band[0]] : band, inside ? "#141a26" : "#1f3a74", inside ? MAT.LEATHER : MAT.DECAL);
+  if (inside) return;
+  const width = v => 1.504 - .328 * v, height = .825;
+  const place = (x, y) => screenSurface(.5 - x / width(.92), v0 + .022 / height + y / height, .0026);
+  mappedLetters(mesh, "FIRST LIGHT RALLY", .046, place, "#f2eee4", [0, .81, .58]);
+}
+
+function crewNames(mesh, quarter, side) {
+  // quarter(u, v): u up the window from its sill, v along it (front to rear on the left,
+  // rear to front on the right), so the text always advances with +v.
+  const probe = quarter(.2, .3), out = quarter(.2, .3, .01);
+  const lift = Math.sign(out[0] - probe[0]) === side ? .0022 : -.0022;
+  CREW_NAMES.forEach(([name, blood], line) => {
+    const u = .25 - line * .12, at = (x, y) => quarter(u + y / .5, .18 + x / .64, lift);
+    mappedLetters(mesh, name, .021, at, "#f1ede2", [side, 0, 0]);
+    mappedLetters(mesh, blood, .021, (x, y) => at(x + .17, y), "#d9382a", [side, 0, 0]);
+  });
+}
+
+function eventPlate(mesh, zFront, zBack, front) {
+  // Rally plate lying on the bonnet or boot lid: white field, red border, event and number.
+  const heightAt = (x, z) => topPoint(z, x / profile(z)[2])[1];
+  const half = .175, rows = 6, cols = 8;
+  const at = (x, z, lift) => [x, heightAt(x, z) + lift, z];
+  const grid = (x0, x1, z0, z1, lift) => Array.from({ length: rows + 1 }, (_, r) =>
+    Array.from({ length: cols + 1 }, (_, c) => at(mix(x0, x1, c / cols), mix(z0, z1, r / rows), lift)));
+  smoothGrid(mesh, grid(-half, half, zFront, zBack, .0035), "#c4261b", MAT.DECAL);
+  smoothGrid(mesh, grid(-half + .012, half - .012, zFront + Math.sign(zBack - zFront) * .012, zBack - Math.sign(zBack - zFront) * .012, .0045),
+    "#efe9da", MAT.DECAL);
+  // Letters: the top of the text points away from the viewer standing at that end of the car.
+  const zc = (zFront + zBack) / 2, away = front ? -1 : 1, dir = front ? -1 : 1;
+  const place = (dy, lift = .0055) => (x, y) => at(dir * x, zc + away * (y + dy), lift);
+  mappedLetters(mesh, "FIRST LIGHT", .028, place(.018), "#1d2b4d", [0, 1, 0]);
+  mappedLetters(mesh, "RALLY", .028, (x, y) => at(dir * (x - .07), zc + away * (y - .045), .0055), "#1d2b4d", [0, 1, 0]);
+  mappedLetters(mesh, "04", .05, (x, y) => at(dir * (x + .095), zc + away * (y - .062), .0055), "#c4261b", [0, 1, 0]);
+}
+
+function regulationMarks(mesh) {
+  // FIA electrical cut-off (white-edged blue triangle, red spark) and extinguisher (red E in a
+  // red-ringed white circle), on the scuttle by the driver's lower windscreen corner.
+  const heightAt = (x, z) => topPoint(z, x / profile(z)[2])[1];
+  const on = (x, z, lift) => [x, heightAt(x, z) + lift, z];
+  const tri = (cx, cz, r, lift, color) => mesh.triangle(on(cx, cz + r, lift), on(cx - r * .87, cz - r * .5, lift),
+    on(cx + r * .87, cz - r * .5, lift), color, MAT.DECAL, [0, 1, 0]);
+  tri(-.60, .905, .042, .004, "#f3f0e6");
+  tri(-.60, .905, .034, .005, "#1f4fa6");
+  const spark = [[-.010, .020], [.006, .004], [-.004, .002], [.010, -.018]];
+  for (let i = 1; i < spark.length; i++) {
+    const [ax, az] = spark[i - 1], [bx, bz] = spark[i];
+    const a = on(-.60 + ax, .905 + az, .006), b = on(-.60 + bx, .905 + bz, .006);
+    mesh.quad(add(a, [-.003, 0, 0]), add(b, [-.003, 0, 0]), add(b, [.003, 0, 0]), add(a, [.003, 0, 0]), "#d42a1c", MAT.DECAL, [0, 1, 0]);
+  }
+  for (const [r, color, lift] of [[.034, "#d42a1c", .004], [.028, "#f3f0e6", .005]]) {
+    for (let i = 0; i < 20; i++) {
+      const a = i / 20 * TAU, b = (i + 1) / 20 * TAU;
+      mesh.triangle(on(-.48, .905, lift), on(-.48 + Math.cos(b) * r, .905 + Math.sin(b) * r, lift),
+        on(-.48 + Math.cos(a) * r, .905 + Math.sin(a) * r, lift), color, MAT.DECAL, [0, 1, 0]);
+    }
+  }
+  mappedLetters(mesh, "E", .03, (x, y) => on(-.48 - x, .905 - (y - .015), .006), "#d42a1c", [0, 1, 0]);
+  // External cut-off pull: a red T handle on a cable stub below the triangle.
+  const pull = on(-.60, .955, .0);
+  tube(mesh, pull, add(pull, [0, .03, .015]), .004, "#8a8a80", MAT.METAL, 6);
+  tube(mesh, add(pull, [-.022, .032, .016]), add(pull, [.022, .032, .016]), .007, "#c8291d", MAT.DIFFUSE, 8);
+}
+
+function exteriorKit(mesh) {
+  const heightAt = (x, z) => topPoint(z, x / profile(z)[2])[1];
+  // Roof scoop feeding the cabin (period fresh-air vent), body colour with a dark mouth.
+  const roofY = (x, z) => {
+    const t = clamp((z + .646) / .842, 0, 1), edge = clamp(Math.abs(x) / mix(.566, .588, t), 0, 1);
+    return mix(.778, .817, t) + Math.sqrt(1 - edge * edge) * .039 + .015 * Math.sin(t * Math.PI);
+  };
+  const scoop = [0, .03, .07, .11, .145].map((z, i) => [-.085, -.06, 0, .06, .085].map(x => {
+    const rise = .028 * (i / 4) * Math.sqrt(1 - (x / .09) ** 2);
+    return [x, roofY(x, z) + .002 + rise, z];
+  }));
+  smoothGrid(mesh, scoop, paint, MAT.PAINT);
+  const mouth = scoop.at(-1);
+  for (let i = 0; i < mouth.length - 1; i++) {
+    const a = mouth[i], b = mouth[i + 1];
+    mesh.quad([a[0], roofY(a[0], .145) + .002, .145], [b[0], roofY(b[0], .145) + .002, .145], b, a, "#121314", MAT.RUBBER, [0, 0, 1]);
+  }
+  // Quick-release aero fuel filler on the right rear quarter.
+  const filler = sidePoint(-1.06, 1, .07, .004);
+  mesh.ellipsoid(filler, [.006, .046, .046], 5, 18, 1, "#b9b8ae", MAT.METAL);
+  mesh.ellipsoid(add(filler, [.004, 0, 0]), [.005, .033, .033], 5, 16, 1, "#d6d5cb", MAT.METAL);
+  tube(mesh, add(filler, [.009, .02, -.012]), add(filler, [.009, .02, .012]), .004, "#8b8a82", MAT.METAL, 6);
+  // Dzus quarter-turn fasteners at the bumper corners.
+  for (const side of [-1, 1]) for (const z of [2.02, -1.99]) for (const f of [.45, .62]) {
+    fastener(mesh, sidePoint(z, side, f, .003), [side, 0, 0], .007, "#a8a69c", .002);
+  }
+  // Tow eyes with fabric straps looped through them (red front, yellow rear).
+  towEye(mesh, -.354, -.258, 2.229, 1);
+  towEye(mesh, -.417, -.279, -2.181, -1);
+  for (const [x, y, z, dir, color] of [[-.354, -.258, 2.229, 1, "#c8291d"], [-.417, -.279, -2.181, -1, "#e0b223"]]) {
+    const c = z + dir * .05;
+    const loop = Array.from({ length: 11 }, (_, i) => {
+      const a = i / 10 * TAU;
+      return [x, y - .05 - Math.cos(a) * .045, c + dir * Math.sin(a) * .03];
+    });
+    for (let i = 1; i < loop.length; i++) {
+      const a = loop[i - 1], b = loop[i];
+      mesh.quad(add(a, [-.017, 0, 0]), add(a, [.017, 0, 0]), add(b, [.017, 0, 0]), add(b, [-.017, 0, 0]), color, MAT.LEATHER, [0, 0, dir]);
+    }
+  }
+}
+
+// The rear rally plate goes on the rear screen, where the chase camera sees it (on the boot
+// it hid under the wing).
+function screenPlate(mesh, backlight) {
+  const probe = backlight(.5, .2), out = backlight(.5, .2, .01);
+  const lift = out[2] < probe[2] ? .003 : -.003;   // outward is rearward
+  const width = 1.37, height = .99, v0 = .085;
+  const at = (x, y, extra = 0) => backlight(.5 - x / width, v0 + y / height, lift * (1 + extra));
+  const quad = (x0, x1, y0, y1, extra, color) => smoothGrid(mesh, [y0, y1].map(y =>
+    [x0, (x0 + x1) / 2, x1].map(x => at(x, y, extra))), color, MAT.DECAL);
+  quad(-.17, .17, 0, .16, 0, "#c4261b");
+  quad(-.158, .158, .012, .148, .35, "#efe9da");
+  const ink = (dy, dx = 0) => (x, y) => at(x + dx, y + dy, .7);
+  mappedLetters(mesh, "FIRST LIGHT", .028, ink(.103), "#1d2b4d", [0, .44, -.9]);
+  mappedLetters(mesh, "RALLY", .028, ink(.06, -.07), "#1d2b4d", [0, .44, -.9]);
+  mappedLetters(mesh, "04", .05, ink(.028, .095), "#c4261b", [0, .44, -.9]);
+}
+
+function livery(mesh, { quarters, backlight }) {
+  windscreenBanner(mesh);
+  quarters.forEach(([surface, side]) => crewNames(mesh, surface, side));
+  eventPlate(mesh, 1.88, 1.68, true);
+  screenPlate(mesh, backlight);
+  regulationMarks(mesh);
+  exteriorKit(mesh);
 }
 
 export function createCar(renderer) {
@@ -1436,6 +1592,7 @@ export function createCar(renderer) {
   const lowMotion = upload(mesh => wheel(mesh, true, false));
   const tireShapes = tireTravel.map(travel => upload(mesh => tire(mesh, true, travel)));
   const reducedTire = upload(mesh => tire(mesh, false, lowTireTravel));
+  const sidewalls = [-1, 1].map(side => upload(mesh => tireLettering(mesh, 0, side)));
   const spokeSweeps = wheelExposures.map(sweep => upload(mesh => spokeExposure(mesh, sweep)));
   const brakes = upload(caliper);
   const suspensionMeshes = { strut: upload(coilover), arm: upload(controlArm) };
@@ -1607,6 +1764,7 @@ export function createCar(renderer) {
         const hardware = { mesh: detail?.brakes ?? brakes, model: upright, noShadow: true };
         const linkage = showArms && (Math.abs(cameraSide) < 2 || Math.sign(cameraSide) === side)
           ? suspension(body, carrier, side, rest[2], detail?.suspension ?? suspensionMeshes) : [];
+        if (!detail) linkage.push({ mesh: sidewalls[side > 0 ? 1 : 0], model: turning, noShadow: true });
         if (sweep < .08) {
           if (detail) linkage.push({ mesh: detail.hub, model: turning, noShadow: true });
           return [rubber, { mesh: rollingWheel, model: turning }, hardware, ...linkage];

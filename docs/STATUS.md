@@ -5,7 +5,8 @@ brakes, wing, driver, paint, glowing rotors); M7 FX mostly done (exhaust steam, 
 replay DoF, road vibration); M9 mostly done (lazy shader linking: cold start 5.85 → 5.1 s, warm
 1.3 s; README/RENDERING/VALIDATION/CREDITS rewritten for 2.0; tagged v2.0-rc1). Open: M8 sound
 (needs the user's ears) and the user's verdict on the look → then tag v2.0. M10 rally kit
-(user-requested 2026-11-25): M10a–d done (cage, crew, controls + tub, wipers + mirrors + cabin light); next M10e exterior kit + livery.**
+(user-requested 2026-11-25): M10 done (cage, crew, controls + tub, wipers + mirrors + cabin light, livery + exterior kit);
+awaiting the user's verdict on it.**
 603 KB / 1,400 KB. Tests green (qa-sim, qa-dynamics, node --test 10/10, qa-production),
 run times bit-identical (1:52.993 / 1:53.736 / 1:53.636). Whole frame 4.8 ms GPU median
 (p95 5.3) at 1080p on the Arc B580 (headless runs vary ±0.5 ms). Page ready ~4.7 s (was 2.55 s before M3: ~1.1 s shader compile, ~0.4 s trees +
@@ -200,6 +201,27 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b
     cockpit mix, scale 1) median 4.59 ms, build 671.8 KB.
   - **Leftover:** the exterior model's dash, seen through the windscreen in close-ups, is still
     two flat silhouette boxes.
+  **M10e livery + exterior kit:**
+  - **Glyphs:** the stroke font gains G, Y, W, J, Z, `.` and `+`.
+  - **Livery:** a windscreen banner "FIRST LIGHT RALLY" (seen from inside as the band's back),
+    crew names with blood groups on the rear quarter windows (invented crew A. NORDH and
+    J. VIKMAN), and event plates on the bonnet and the rear screen. The rear plate was first on
+    the boot lid, but the wing hid it from the chase camera.
+  - **Markings:** FIA cut-off triangle and extinguisher roundel, plus a red T-handle pull, on the
+    driver's scuttle.
+  - **Exterior kit:** a roof scoop, an aero fuel filler on the right rear quarter, Dzus fasteners
+    at the bumper corners, and tow eyes with red and yellow fabric straps.
+  - **Sidewall lettering:** now on the normal high-LOD wheels too, as per-side meshes drawn with
+    the rolling transform (the deflected tyre shapes don't rotate).
+  - **Text direction:** text runs the way an outside viewer reads it. Screen right is
+    `cross(up, forward)`, so text runs towards the front on the right flank, the rear on the
+    left, −x from the front and +x from behind.
+  - **Gotcha, M10d regression caught here:** I first put the mirror texture on unit 12, which is
+    the atmosphere's sky-view LUT. The chase sky went black and the cockpit sky showed the rear
+    view. Units 0–18 are taken; the mirror is now on unit 19.
+  - **Gates:** times bit-identical, 16/16, qa-production green, GPU median 4.58 ms (scale 1), cold
+    start 4.64–4.73 s, build 681.2 KB (M10 total +55.2 KB). Frames: `docs/shots/m10e/`
+    (`lookdev.py --kit`).
 
 ## NEXT STEPS
 1. Start the server (from the project folder): `node tools/build.mjs; node tools/serve.mjs`
@@ -209,7 +231,8 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b
    then read `<out>/sheet.jpg`.
 3. **Ask for a verdict on the trees (commit `41c339a`) and the M5 road** — neither judged by the
    user yet. Fix anything they flag first.
-4. **Ask the user**: verdict on the look (trees, road, car, effects), and on the M8a engine A/B
+4. **Ask the user**: verdict on M10 (the rally kit: `lookdev.py OUT --kit`), on the look (trees,
+   road, car, effects), and on the M8a engine A/B
    (they judge by ear; re-render clips with tools/audio-lab.py). M8 next: tyres on snow/slush/
    asphalt as physical contact noise, wind, generated reverb for gallery and valley. Then tag v2.0. Cold start is 4.6 s (M9c). M7 leftovers: spindrift off
    ridges, volumetric headlight cones in mist/gallery. M6 leftovers: tyre sidewall lettering
