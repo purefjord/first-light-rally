@@ -2,8 +2,10 @@
 
 **State (2026-11-25, night): M0–M4 done; M5 road mostly done; M6 car done (grime, lamps,
 brakes, wing, driver, paint, glowing rotors); M7 FX mostly done (exhaust steam, lens flare,
-replay DoF, road vibration). Next: M9 (load time, presets, docs, v2.0) — M8 sound needs the user's ears.**
-602 KB / 1,400 KB. Tests green (qa-sim, qa-dynamics, node --test 10/10, qa-production),
+replay DoF, road vibration); M9 mostly done (lazy shader linking: cold start 5.85 → 5.1 s, warm
+1.3 s; README/RENDERING/VALIDATION/CREDITS rewritten for 2.0; tagged v2.0-rc1). Open: M8 sound
+(needs the user's ears) and the user's verdict on the look → then tag v2.0.**
+603 KB / 1,400 KB. Tests green (qa-sim, qa-dynamics, node --test 10/10, qa-production),
 run times bit-identical (1:52.993 / 1:53.736 / 1:53.636). Whole frame 4.8 ms GPU median
 (p95 5.3) at 1080p on the Arc B580 (headless runs vary ±0.5 ms). Page ready ~4.7 s (was 2.55 s before M3: ~1.1 s shader compile, ~0.4 s trees +
 rocks, ~0.45 s terrain bake) — close to the 5 s budget; M9 must claw it back (parallel compile).
@@ -72,6 +74,13 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b
   chase/onboard road vibration phased by stage distance. Flurries ("diamond dust") tried and
   dropped: TAA erases pixel-sized flakes that move ~1 px/frame. Photo mode gained `aim`/`from`
   (car-local [right, up, forward]), `heat`, `dof`, and advances spray on a fixed 60 Hz clock.
+  M9a: `program()` links lazily (status queried on first use, KHR_parallel_shader_compile);
+  try-guarded subsystems resolve inside their try. Terrain + foliage variants are created in the
+  Renderer constructor. Measured with `tools/load-time.py` (fresh profile per run): the terrain
+  mesh variant alone is ~2 s of D3D compile, and ANGLE's compiles look effectively serial, so
+  the remaining lever is making that shader cheaper for fxc (it inlines 2× fracture + 3× bump).
+  `#ifdef`-stripping unused materials gave nothing (`mat` is already const in those variants).
+  Docs rewritten for 2.0; tagged `v2.0-rc1`.
 
 ## NEXT STEPS
 1. Start the server (from the project folder): `node tools/build.mjs; node tools/serve.mjs`
@@ -81,8 +90,9 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b
    then read `<out>/sheet.jpg`.
 3. **Ask for a verdict on the trees (commit `41c339a`) and the M5 road** — neither judged by the
    user yet. Fix anything they flag first.
-4. **M9** next (PLAN.md): load time (~4.7 s, budget 5 s → parallel shader compile), quality
-   presets, final docs, v2.0. M8 sound waits for the user's ears. M7 leftovers: spindrift off
+4. **Ask the user**: verdict on the look (trees, road, car, effects), and whether to start M8
+   sound (they judge by ear). Then tag v2.0. Optional: cheaper terrain shader for fxc (cold start
+   5.1 s vs the 5 s budget). M7 leftovers: spindrift off
    ridges, volumetric headlight cones in mist/gallery. M6 leftovers: tyre sidewall lettering
    outside inspection, glass grime. Car views (also `aim`/`from` car-local, e.g.
    `{"s":200,"view":"trackside","from":[-1.9,-0.2,1.9],"aim":[-0.85,-0.25,1.24],"fov":0.45}` = left

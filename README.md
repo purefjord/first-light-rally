@@ -1,10 +1,13 @@
-# First Light Rally 1.5
+# First Light Rally 2.0
 
 Single-car, 3 km time trial down Blackglass Pass in the Varden S4 Turbo. The
 stage runs offline in a desktop browser with WebGL 2 and Web Audio.
-The build is limited to 1,400,000 bytes. It ships code and markup. The browser
-generates the textures, meshes, material fields and audio at runtime. GLSL
-builds and shades the car.
+The build is limited to 1,400,000 bytes (2.0 is about 603 KB). It ships code and
+markup only. The browser generates the sky, terrain, trees, textures, meshes,
+material fields and audio at runtime; GLSL builds and shades the car. Version 2.0
+rebuilds the picture (HDR, physical sky, GPU terrain, treeline forest, road-space
+asphalt, a detailed car, camera effects). The driving and timing are unchanged
+from 1.5.
 
 ## Launch from source
 
@@ -71,8 +74,13 @@ physics model’s load and tire deflection.
   `src/car-geometry.js` turns the descriptions into 3D triangles in a WebGL 2
   vertex shader. `src/physics.js` simulates four tires, sprung and unsprung
   suspension masses, combined slip, AWD and automatic gears at 120 Hz.
-- `src/renderer.js` implements the WebGL 2 renderer, sun shadows, skyline
-  reflections, procedural materials and fog. `src/material-detail.js` builds
+- `src/renderer.js` implements the WebGL 2 forward HDR renderer, sun shadows and
+  procedural materials. `src/post.js` holds TAA, GTAO, motion blur, depth of field,
+  exposure, bloom, lens ghosts and the AgX tonemap. `src/atmosphere.js`, `src/clouds.js`
+  and `src/probe.js` handle the physical sky, volumetric clouds and image-based
+  lighting. `src/terrain.js` bakes and draws the GPU heightfield, `src/forest.js` the
+  treeline, and `src/rocks.js` the outcrops. `src/marks.js` lays tyre marks, and
+  `src/spray.js` emits spray and exhaust condensation. `src/material-detail.js` builds
   the fine material fields. `src/reflections.js` captures the moving car
   for the gallery meltwater. `src/audio.js` synthesizes the
   drivetrain, four tires, shifts and gallery acoustics using the measured
@@ -110,3 +118,11 @@ python tools/qa-browser.py 'http://127.0.0.1:4173/first-light-rally/?qa' --gpu-t
 The browser test writes frame times, run and replay telemetry, and the matched
 video captures to `.work/qa/`. The Node integration check uses a DOM and WebGL
 adapter and reports gameplay assertions.
+
+The look is judged from real-GPU frames (installed Chrome, Python via `uv`):
+
+```sh
+uv run --with playwright --with pillow python tools/lookdev.py out/   # 18 photo stations + sheet.jpg
+uv run --with playwright python tools/shots.py out/ --skip-intro --stop 500 --gpu   # GPU frame time
+uv run --with playwright python tools/load-time.py                    # cold start timeline
+```

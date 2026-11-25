@@ -1,4 +1,4 @@
-# First Light Rally 1.5 verification
+# First Light Rally 2.0 verification
 
 The release builds from a clean Git checkout with no package installation.
 The production directory contains only the single-file game and credits.
@@ -30,6 +30,16 @@ Daylight inspection uses the parked car from the physics model. The
 exterior, wheel and cockpit rigs share its real geometry and positions.
 Viewport and control checks cover leaving inspection, starting the
 countdown and restoring the personal best without creating a new run.
+
+## Rendering checks (2.0)
+
+Every 2.0 change was gated on three things. The fixed-step run times above had
+to stay bit-identical (renderer and physics never share state). The integration
+and unit tests had to stay green. Real-GPU look-dev frames had to come from the
+same 18 photo stations, with before/after sheets kept in `docs/shots/<milestone>/`.
+On the test PC (Arc B580, ANGLE/D3D11, 1080p) the frame costs 4.8 ms of GPU time
+(median; p95 5.3). A cold start with no shader cache takes about 5.1 s and a
+warm start about 1.3 s.
 
 ## GPU geometry checks
 

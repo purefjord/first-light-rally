@@ -15,4 +15,4 @@ Browser rally time-trial (WebGL 2 + Web Audio), single offline HTML. Claude is o
 
 ## Layout
 `src/` runtime modules (bundled by `tools/build.mjs` — only `import {..} from './x.js';` single-line form is supported). `tools/` build, server, QA. `docs/` plan/status/shots.
-Repo was received from a Codex session (`.openai/` hosting stub); the original docs (README/RENDERING/DRIVING/VALIDATION) overstate the visual result — trust screenshots.
+Repo was received from a Codex session (`.openai/` hosting stub). README/RENDERING/VALIDATION/CREDITS were rewritten for 2.0 (2026-11-25); DRIVING.md is still the 1.5 text (physics unchanged). Trust screenshots over prose.

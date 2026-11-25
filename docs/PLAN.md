@@ -141,7 +141,7 @@ screenshots from fixed stations in `docs/shots/<milestone>/`, STATUS.md updated,
   responses for the gallery and valley.
 - I can analyse spectra but can't judge by ear. **You are the arbiter**, same as WAKE.
 
-### M9 — Scale & ship
+### M9 — Scale & ship *(mostly done 2026-11-25: lazy/parallel shader linking, cold start 5.1 s; presets + adaptive resolution already existed; docs/credits for 2.0; v2.0-rc1 tagged, v2.0 after M8 + user verdict)*
 - Presets + dynamic resolution via TAA; parallel shader compile + a proper loading sequence;
   startup ≤ 5 s on mid-range. SwiftShader stays a "it runs" check.
 - If size gets tight: a build-time GLSL/JS whitespace and identifier minifier (own code, no deps).
