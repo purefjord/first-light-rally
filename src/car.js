@@ -368,6 +368,14 @@ function cabinSilhouettes(mesh, driver) {
     mesh.quad(seat(0.19, 0.260, -0.49), seat(-0.19, 0.260, -0.49),
       seat(-0.16, 0.608, -0.609), seat(0.16, 0.608, -0.609), "#35383a", MAT.LEATHER);
     tube(mesh, seat(0, 0.611, -0.578), seat(0, 0.710, -0.600), 0.084, "#33393a", MAT.LEATHER, 10, 0.071);
+    mesh.quad(seat(-0.21, -0.14, -0.36), seat(0.21, -0.14, -0.36),
+      seat(0.21, 0.270, -0.42), seat(-0.21, 0.270, -0.42), "#2e3438", MAT.LEATHER);
+    mesh.quad(seat(-0.20, -0.14, .02), seat(0.20, -0.14, .02),
+      seat(0.21, -0.12, -0.36), seat(-0.21, -0.12, -0.36), "#2e3438", MAT.LEATHER);
+    for (const dx of [-0.19, 0.19]) {
+      tube(mesh, seat(dx, -0.13, -0.34), seat(dx, -0.10, .01), .045, "#35383a", MAT.LEATHER, 8);
+      tube(mesh, seat(dx, -0.12, -0.38), seat(dx * .9, 0.45, -0.50), .05, "#35383a", MAT.LEATHER, 8, .04);
+    }
     tube(mesh, seat(-0.15, 0.306, -0.415), seat(-0.143, 0.600, -0.541), 0.020, "#55534a", MAT.LEATHER, 6);
     tube(mesh, seat(0.15, 0.306, -0.415), seat(0.143, 0.600, -0.541), 0.020, "#55534a", MAT.LEATHER, 6);
   }
@@ -376,7 +384,22 @@ function cabinSilhouettes(mesh, driver) {
     tube(mesh, [side * .552, .723, -.595], [-side * .576, .315, -1.14], .015, "#646760", MAT.METAL, 8);
   }
   if (!driver) return;
-  tube(mesh, [-0.363, 0.453, -0.342], [-0.365, 0.594, -0.391], 0.163, "#3b4b51", MAT.LEATHER, 11, 0.082);
+  const cx = -0.364;
+  smoothGrid(mesh, [[-.10, .16, .12, -.30], [.05, .155, .11, -.33], [.20, .16, .108, -.36], [.36, .175, .11, -.39],
+    [.47, .19, .10, -.41], [.525, .17, .085, -.42], [.555, .09, .06, -.42], [.585, .045, .045, -.40]]
+    .map(([y, w, d, z]) => Array.from({ length: 17 }, (_, i) => {
+      const a = i / 16 * TAU, c = Math.cos(a), s = Math.sin(a);
+      return [cx + Math.sign(c) * Math.abs(c) ** .6 * w, y, z + Math.sign(s) * Math.abs(s) ** .7 * d];
+    })), suit, MAT.LEATHER, true);
+  for (const side of [-1, 1]) {
+    tube(mesh, [cx + side * .09, -.05, -.30], [cx + side * .11, .10, .14], .075, suit, MAT.LEATHER, 10, .058);
+    tube(mesh, [cx + side * .11, .10, .14], [cx + side * .10, -.16, .30], .056, suit, MAT.LEATHER, 10, .045);
+    // Harness straps over the shoulders.
+    for (const [a, b] of [[[cx + side * .085, .552, -.47], [cx + side * .075, .545, -.32]],
+      [[cx + side * .075, .545, -.32], [cx + side * .06, .05, -.22]]]) {
+      tube(mesh, a, b, .012, "#9c3a24", MAT.LEATHER, 6);
+    }
+  }
   const helmetCenter = [-0.364, 0.675, -0.350];
   const helmet = Array.from({length: 9}, (_, row) => {
     const phi = Math.PI * row / 8;
@@ -403,6 +426,28 @@ function cabinSilhouettes(mesh, driver) {
     const pivot = add(helmetCenter, [side * .089, .018, .021]);
     tube(mesh, pivot, add(pivot, [side * .007, 0, 0]), .011, "#666860", MAT.METAL, 12);
   }
+}
+
+const suit = "#2f4660";
+const shoulders = [-1, 1].map(side => [-0.364 + side * .175, .535, -.39]);
+const upperArmLength = .335, forearmLength = .32;
+const cuff = side => [side * .223, -.097, -.137];
+
+// Two-bone arm from the shoulder to the glove cuff on the (turning) wheel; the
+// elbow bends outwards and down, as a driver's does.
+function armPose(body, steer, side) {
+  const shoulder = pointOn(body, shoulders[side < 0 ? 0 : 1]);
+  const wrist = pointOn(steer, cuff(side));
+  const reach = sub(wrist, shoulder);
+  const distance = Math.min(Math.hypot(...reach), upperArmLength + forearmLength - .002);
+  const along = unit(reach);
+  const poleLocal = [side * .75, -.6, -.1];
+  const pole = [0, 1, 2].map(i => body[i] * poleLocal[0] + body[4 + i] * poleLocal[1] + body[8 + i] * poleLocal[2]);
+  const bend = unit(sub(pole, scale(along, pole[0] * along[0] + pole[1] * along[1] + pole[2] * along[2])));
+  const a = (upperArmLength ** 2 - forearmLength ** 2 + distance ** 2) / (2 * distance);
+  const h = Math.sqrt(Math.max(0, upperArmLength ** 2 - a * a));
+  const elbow = add(add(shoulder, scale(along, a)), scale(bend, h));
+  return { shoulder, elbow, wrist };
 }
 
 function mirror(mesh, side) {
@@ -586,16 +631,52 @@ function fogLamp(mesh, lenses, x, y, plane, radius) {
 
 function chassisDetails(mesh, detailed) {
   // Period bolt-on wing, with a black trailing edge visible from chase view.
+  // Cambered airfoil on swan-neck stands, closed by thin endplates.
+  const lead = [.367, -1.846], trail = [.408, -2.112];
+  const chord = [trail[0] - lead[0], trail[1] - lead[1]];
+  const up = [-chord[1], chord[0]].map(v => v / Math.hypot(...chord));
+  const foil = Array.from({ length: 25 }, (_, i) => {
+    const k = i < 12 ? 1 - i / 12 : (i - 12) / 12;
+    const c = (1 - Math.cos(Math.PI * k)) / 2;
+    const thick = .6 * (.2969 * Math.sqrt(c) - .126 * c - .3516 * c * c + .2843 * c ** 3 - .1036 * c ** 4);
+    const camber = -.05 * 4 * c * (1 - c) * .5;
+    const offset = (i < 12 ? thick : -thick) + camber;
+    return [lead[0] + chord[0] * c + up[0] * offset * .261, lead[1] + chord[1] * c + up[1] * offset * .261];
+  });
+  smoothGrid(mesh, [-.776, -.4, 0, .4, .776].map(x => foil.map(([y, z]) => [x, y, z])), paint, MAT.PAINT);
   for (const side of [-1, 1]) {
-    const x = side * 0.62;
-    mesh.quad([x - 0.040, 0.235, -1.70], [x + 0.040, 0.235, -1.70],
-      [x + 0.034, 0.382, -1.92], [x - 0.034, 0.382, -1.92], shadedPaint, MAT.PAINT);
-    planeBox(mesh, x, 0.337, -1.854, 0.061, 0.127, 0.149, shadedPaint, MAT.PAINT);
-    planeBox(mesh, side * 0.789, 0.394, -1.986, 0.028, 0.091, 0.268, shadedPaint, MAT.PAINT);
+    // Endplate: a thin moulded plate with a raked leading edge.
+    const outline = [[.33, -1.86], [.43, -1.83], [.47, -1.95], [.465, -2.13], [.395, -2.15], [.335, -2.04]];
+    const plate = x => outline.map(([y, z]) => [x, y, z]);
+    const inner = plate(side * .777), outer = plate(side * .789);
+    for (let i = 0; i < outline.length; i++) {
+      const j = (i + 1) % outline.length;
+      mesh.quad(inner[i], inner[j], outer[j], outer[i], graphite, MAT.PAINT);
+      mesh.quad(outer[i], outer[j], inner[j], inner[i], graphite, MAT.PAINT);
+    }
+    for (let i = 1; i < outline.length - 1; i++) {
+      mesh.triangle(outer[0], outer[i], outer[i + 1], graphite, MAT.PAINT, [side, 0, 0]);
+      mesh.triangle(outer[0], outer[i + 1], outer[i], graphite, MAT.PAINT, [side, 0, 0]);
+      mesh.triangle(inner[0], inner[i], inner[i + 1], graphite, MAT.PAINT, [-side, 0, 0]);
+      mesh.triangle(inner[0], inner[i + 1], inner[i], graphite, MAT.PAINT, [-side, 0, 0]);
+    }
+    // Stand: a flat alloy blade from the deck lid to the wing's underside.
+    const x = side * .58;
+    const stand = [[.238, -1.72], [.248, -1.80], [.372, -1.93], [.380, -1.99], [.372, -2.00], [.238, -1.84]];
+    const blade = dx => stand.map(([y, z]) => [x + dx, y, z]);
+    const l = blade(-.006), r = blade(.006);
+    for (let i = 0; i < stand.length; i++) {
+      const j = (i + 1) % stand.length;
+      mesh.quad(l[i], l[j], r[j], r[i], graphite, MAT.METAL);
+      mesh.quad(r[i], r[j], l[j], l[i], graphite, MAT.METAL);
+    }
+    for (let i = 1; i < stand.length - 1; i++) for (const [p, n] of [[l, -1], [r, 1]]) {
+      mesh.triangle(p[0], p[i], p[i + 1], graphite, MAT.METAL, [n, 0, 0]);
+      mesh.triangle(p[0], p[i + 1], p[i], graphite, MAT.METAL, [n, 0, 0]);
+    }
   }
-  mesh.quad([-0.786, 0.405, -2.109], [-0.786, 0.367, -1.851],
-    [0.786, 0.367, -1.851], [0.786, 0.405, -2.109], paint, MAT.PAINT);
-  planeBox(mesh, 0, 0.391, -2.104, 1.56, 0.028, 0.03, graphite, MAT.RUBBER);
+  // Gurney strip along the trailing edge.
+  planeBox(mesh, 0, .418, -2.108, 1.552, .018, .004, graphite, MAT.RUBBER);
   for (const x of [0.57, 0.682]) {
     tube(mesh, [x, -0.337, -1.77], [x, -0.337, -2.207], 0.046, "#77726b", MAT.METAL, 16, 0.043);
     disk(mesh, x, -0.337, -2.211, 0.032, 0.043, "#908b7b", MAT.METAL);
@@ -1427,6 +1508,15 @@ export function createCar(renderer) {
   const suspensionMeshes = { strut: upload(coilover), arm: upload(controlArm) };
   const headlamps = upload(runningLights);
   const control = upload(steeringWheel);
+  const upperArm = upload(mesh => tube(mesh, [0, 0, 0], [0, 1, 0], .05, suit, MAT.LEATHER, 12, .043));
+  const forearm = upload(mesh => tube(mesh, [0, 0, 0], [0, 1, 0], .043, suit, MAT.LEATHER, 12, .033));
+  const joint = upload(mesh => mesh.ellipsoid([0, 0, 0], [.047, .047, .047], 7, 12, 1, suit, MAT.LEATHER));
+  const arms = (body, steer) => [-1, 1].flatMap(side => {
+    const { shoulder, elbow, wrist } = armPose(body, steer, side);
+    return [{ mesh: upperArm, model: segmentMatrix(shoulder, elbow) },
+      { mesh: forearm, model: segmentMatrix(elbow, wrist) },
+      { mesh: joint, model: modelMatrix(elbow, 0, 0, 0) }];
+  });
   const pointer = upload(needle);
   const gears = Array.from({ length: 7 }, (_, gear) => upload(mesh =>
     strokes(mesh, gear < 1 ? "R" : String(gear), -.079, .310, .417, .013, "#aeb987", -1, MAT.EMISSIVE)));
@@ -1477,9 +1567,10 @@ export function createCar(renderer) {
     drawables(state, inside = false, view = null) {
       const body = chassisMatrix(state);
       const detail = view?.inspection ? inspectionGeometry() : null;
+      const steer = multiplyMatrices(modelMatrix(steeringOrigin, 0, -0.36),
+        modelMatrix([0, 0, 0], 0, 0, (state.steer || 0) * 2.75));
+      const steerModel = multiplyMatrices(body, steer);
       if (inside) {
-        const steer = multiplyMatrices(modelMatrix(steeringOrigin, 0, -0.36),
-          modelMatrix([0, 0, 0], 0, 0, (state.steer || 0) * 2.75));
         const gauges = [
           [speedDial, (state.speed || 0) * 3.6],
           [rpmDial, (state.rpm || 970) * 0.001],
@@ -1496,7 +1587,7 @@ export function createCar(renderer) {
         if ((state.rpm || 0) >= 6400) dash.push({ mesh: shiftLamp, model: body });
         if (detail) dash.push({ mesh: detail.cockpit, model: body, noShadow: true });
         return [{ mesh: interior, model: body },
-          { mesh: control, model: multiplyMatrices(body, steer) }, ...animated, ...dash,
+          { mesh: control, model: steerModel }, ...arms(body, steerModel), ...animated, ...dash,
           { mesh: dashGlass, model: body, transparent: true },
           { mesh: sunShade, model: body, transparent: true }];
       }
@@ -1512,7 +1603,8 @@ export function createCar(renderer) {
       const beam = vehicleLampLevel(state, view?.fog);
       if (beam > .03) lights.push({ mesh: headlamps, model: body,
         light: mix(.25, 1.22, beam), noShadow: true });
-      return [{ mesh: detail?.parkedBody ?? geometry.coachwork, model: body }, ...lights, ...restWheelPositions.flatMap((rest, index) => {
+      const cabin = geometry === high && !detail ? [{ mesh: control, model: steerModel }, ...arms(body, steerModel)] : [];
+      return [{ mesh: detail?.parkedBody ?? geometry.coachwork, model: body }, ...cabin, ...lights, ...restWheelPositions.flatMap((rest, index) => {
         const telemetry = state.wheels?.[index];
         const center = Number.isFinite(telemetry?.y)
           ? [telemetry.x, telemetry.y, telemetry.z] : pointOn(body, rest);
