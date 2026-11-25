@@ -1240,29 +1240,6 @@ function fence(renderer, drawables) {
   add(renderer, drawables, mesh);
 }
 
-function boulder(mesh, x, y, z, width, height, depth, random) {
-  const base = [], crown = [];
-  const count = 6;
-  const angle = random() * Math.PI;
-  const topX = (random() - .5) * width * .48;
-  const topZ = (random() - .5) * depth * .42;
-  for (let i = 0; i < count; i++) {
-    const a = angle + i / count * Math.PI * 2;
-    const side = Math.cos(a) * width, forward = Math.sin(a) * depth;
-    base.push([x + side * (.75 + random() * .37), y - height * .18, z + forward * (.75 + random() * .37)]);
-    crown.push([x + side * (.39 + random() * .31) + topX, y + height * (.63 + random() * .21),
-      z + forward * (.40 + random() * .25) + topZ]);
-  }
-  for (let i = 0; i < count; i++) {
-    const j = (i + 1) % count;
-    const grey = .29 + random() * .14;
-    mesh.quad(base[j], base[i], crown[i], crown[j], [grey, grey + .03, grey + .047], MAT.ROCK);
-    const top = [x + topX, y + height, z + topZ];
-    mesh.triangle(crown[j], crown[i], top, y > 74 && random() > .35 ? '#b3c4ca' : ROCK,
-      y > 74 ? MAT.SNOW : MAT.ROCK);
-  }
-}
-
 // Compact hierarchical conifer: a tapered stem supports irregular whorls,
 // each bough splits into sprays, and snow collects on upper faces.
 function conifer(mesh, x, y, z, height, random, proximity) {
@@ -1562,6 +1539,9 @@ function chevron(mesh, p, direction, setback = 5.52) {
 
 function roadside(renderer, drawables) {
   const random = seeded(661122);
+  // Seat props on the visible surface: the bank, or the baked ground where it lies higher (the
+  // analytic terrain() alone buried every stone and tuft once the ground moved to the GPU).
+  const surface = (x, z, bank) => bakedGround ? Math.max(bank, groundHeight(x, z)) : bank;
   for (let start = 0; start < COURSE_MAX; start += 150) {
     const mesh = new MeshBuilder();
     for (let s = start + 2; s < Math.min(start + 150, COURSE_MAX); s += 7 + random() * 10) {
@@ -1571,15 +1551,19 @@ function roadside(renderer, drawables) {
       let offset = side * (7.1 + random() * 8.8);
       if (s > 720 && s < 820 && side < 0) offset = -11.5 - random() * 4.5;
       const [x, y, z] = roadPoint(p, offset);
-      const ground = Math.abs(offset) > 9 ? terrain(x, z) : y;
+      const ground = surface(x, z, Math.abs(offset) > 9 ? terrain(x, z) : y);
       if (random() > .31) {
-        const w = .35 + random() * 1.1;
-        boulder(mesh, x, ground - .04, z, w, w * (.45 + random() * .61), w * (.67 + random() * .54), random);
+        // A gneiss block (rocks.js, the scree's generator), sunk into the snow, its top capped.
+        const w = .35 + random() * 1.1, h = w * (.45 + random() * .61), d = w * (.67 + random() * .54);
+        const turn = random() * 6.283, along = [Math.cos(turn), 0, Math.sin(turn)];
+        const tone = .3 + .06 * random();
+        rock(mesh, MAT.STONE, [x, ground + h * .12, z], [along, [0, 1, 0], cross3(along, [0, 1, 0])], [w, h * .7, d],
+          [tone, tone - .01, tone - .02], seeded((random() * 4294967296) >>> 0), w > 1 ? 2 : 1);
       }
       for (let i = 0; i < 5; i++) {
         const d = offset + (random() - .5) * 1.25;
         const u = roadPoint(sample(s + random() * 5), d);
-        const g = Math.abs(d) > 9 ? terrain(u[0], u[2]) : u[1];
+        const g = surface(u[0], u[2], Math.abs(d) > 9 ? terrain(u[0], u[2]) : u[1]);
         for (let blade = 0; blade < 4; blade++) {
           const spread = (random() - .5) * .28;
           mesh.triangle([u[0] + spread, g - .02, u[2]],
