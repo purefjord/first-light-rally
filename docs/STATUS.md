@@ -340,6 +340,15 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b
   coverage x remaining depth above (dark bases), erosion 0.42+0.2h, density 2.2. GPU unchanged.
   A third inlined density() call cost ~0.08 s cold start; avoid extra density calls in the march.
 
+- **2026-11-25 (reflections + car research)** — `7896340`: the probe drew its sky with clouds off,
+  so paint/glass reflected the old analytic cloud layer (swirly arcs). Probe faces now get the
+  volumetric clouds (`Clouds.renderProbe`, half-res, cached per face, re-marched every 4th cube
+  cycle); probe 128 -> 256 px, LEVELS 6 -> 7 (reflection lookup uses `roughness * 6.0`; keep it
+  equal to LEVELS - 1). GPU unchanged. Car realism research saved in
+  `docs/research/car-realism-2026-11-25.md`: believable overall; ABS (physics) and a 1.64 m track
+  (period 1.46-1.51) are the physics anachronisms; wheel/brake drawing reads 18 in / 400 mm vs the
+  R16 label; cage detail misses vs Art 253-8. No changes made from it yet.
+
 ## NEXT STEPS
 1. Start the server (from the project folder): `node tools/build.mjs; node tools/serve.mjs`
    → http://127.0.0.1:4173/first-light-rally/ (add `?qa` for the QA API).
