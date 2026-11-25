@@ -7,6 +7,9 @@ function smooth(start, end, value) {
 }
 
 function targetOffset(s, line) {
+  // 'snow' (look-dev and audio only): right-hand wheels in the snow beyond the tarmac.
+  // (s 330-440: the right shoulder has no guardrail there, environment.js RAILS.)
+  if (line === 'snow') return 4.9 * smooth(330, 355, s) * (1 - smooth(415, 440, s));
   const apex = smooth(680, 754, s) * (1 - smooth(801, 895, s));
   return (line === 'dry' ? -2.05 : 2.40) * apex;
 }

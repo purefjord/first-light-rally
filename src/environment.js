@@ -468,6 +468,13 @@ function availableShoulder(p, side) {
 
 const BANK_EDGE = 11.2;
 
+// Height of the ploughed bank's visible surface above the physics road at a lateral offset: the
+// noise bump shoulder() adds between 4.5 and 9 m out. Snow ruts (marks.js) sit on it.
+export function shoulderLift(s, offset) {
+  const level = Math.abs(offset), side = Math.sign(offset) || 1;
+  return noise(s * .39 + side, level * .55) * .18 * smooth(4.53, 5.57, level) * (1 - smooth(6.4, 9.1, level));
+}
+
 function shoulder(mesh, a, b, side, widthA, widthB) {
   const levels = [ROAD_HALF_WIDTH, 4.5, 4.61, 4.78, 4.98, 5.2, 5.42, 5.68, 5.94, 6.35, 6.8, 7.6, 8.5, 11.2, 16, 23, 26];
   function point(p, width, level) {

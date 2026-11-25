@@ -6,8 +6,8 @@ replay DoF, road vibration); M9 mostly done (lazy shader linking: cold start 5.8
 1.3 s; README/RENDERING/VALIDATION/CREDITS rewritten for 2.0; tagged v2.0-rc1). Open: M8 sound
 (needs the user's ears) and the user's verdict on the look → then tag v2.0. M10 rally kit
 (user-requested 2026-11-25): M10 done (M10f–g crew rework after user feedback). **v2.0 tagged 2026-11-25**: user said the car
-looks good and to assume the engine is good until they can listen. Next (agreed): snow/slush tyre
-sound + ruts off the asphalt.**
+looks good and to assume the engine is good until they can listen. Post-2.0: snow contact sound
+and snow ruts done (2026-11-25).**
 603 KB / 1,400 KB. Tests green (qa-sim, qa-dynamics, node --test 10/10, qa-production),
 run times bit-identical (1:52.993 / 1:53.736 / 1:53.636). Whole frame 4.8 ms GPU median
 (p95 5.3) at 1080p on the Arc B580 (headless runs vary ±0.5 ms). Page ready ~4.7 s (was 2.55 s before M3: ~1.1 s shader compile, ~0.4 s trees +
@@ -269,6 +269,30 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b
     the sunlit wheel area, inside-out normals read as pale sky-lit gloves, not dark ones.
   - **Gates:** times bit-identical, 16/16, qa-production green, GPU median 4.63 ms, cold start
     4.71 s, 701.5 KB. Frames: `docs/shots/m10g/`.
+- **2026-11-25 (evening)** — User couldn't listen ("assume good"); **v2.0 tagged** (81dc0d9).
+  Then, as agreed, the car interacting with snow off the tarmac:
+  - **Snow contact sound** (`src/contact-voice.js`): a PhISEM-style worklet (Cook 1997) with one
+    output channel per wheel into that wheel's panner. It has three layers: crunch (Poisson
+    ice-bond fractures with heavy-tailed sizes through about 1.1 and 3 kHz resonances), arch spray
+    (tread-driven patter plus clump thuds), and compaction rumble, all tanh-saturated. It loads in
+    the same module as the engine. Calibrated in the lab on a scripted excursion: snow lifts the mix
+    +4.0 dB in chase and +3.2 dB in cockpit, the tyres alone +10.6 dB, with no clipping.
+  - **Tools:** `audio-trace.mjs --flat` (flat-out pulls, hard lifts) and `--excursion S0:S1:M`.
+    The QA driver alone is gentle (max 3rd gear) and never leaves the tarmac.
+  - **Gotcha:** `gain()` in audio.js defaults to 0, and the new contact input stayed silent until
+    I set it to 1. The tell was two renders with different snow levels that came out
+    bit-identical.
+  - **Snow ruts** (marks.js): every rolling tyre on snow lays a rut (compaction, not slip). Ruts
+    are wider (berms), sit on the visible bank height via `shoulderLift()` exported from
+    environment.js, and are flagged in the mark colour's blue channel. The MARK shader draws a
+    darker, slightly icy floor with chevron tread prints between brighter berms; rubber and snow
+    share one specular call (fxc inlines every call site; cold start had crept to 4.9 s and is now
+    4.74–4.81 s).
+  - **Look-dev:** the QA driver has a `snow` line that runs the right-hand wheels 4.9 m out
+    between s 330 and 440, where the right shoulder has no guardrail. Use
+    `lookdev.py OUT --marks snow`.
+  - **Gates:** times bit-identical, 17/17, qa-production green, 710.9 KB. Frames:
+    `docs/shots/snow/`.
 
 ## NEXT STEPS
 1. Start the server (from the project folder): `node tools/build.mjs; node tools/serve.mjs`
@@ -280,9 +304,9 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b
    user yet. Fix anything they flag first.
 4. **v2.0 is tagged.** The user still owes an ear verdict on the engine listening pack (rendered
    with `audio-trace.mjs --flat` + audio-lab, sent 2026-11-25); treat as good until then.
-   **Agreed next:** tyres on snow/slush as physical contact noise, and snow/slush ruts off the
-   asphalt (see M5 leftovers below). Then optional: spindrift, headlight cones, glass grime, crew
-   detail (seams, balaclava), older scenery leftovers. Cold start is 4.6 s (M9c). M7 leftovers: spindrift off
+   Snow contact sound and snow ruts are done (post-2.0). Optional next: spindrift off ridges,
+   volumetric headlight cones (mist, gallery), windscreen grime, crew detail (seams, balaclava),
+   older scenery leftovers below; snow ruts could add thrown-snow spray and deeper geometry. Cold start is 4.6 s (M9c). M7 leftovers: spindrift off
    ridges, volumetric headlight cones in mist/gallery. M6 leftovers: tyre sidewall lettering
    outside inspection, glass grime. Car views (also `aim`/`from` car-local, e.g.
    `{"s":200,"view":"trackside","from":[-1.9,-0.2,1.9],"aim":[-0.85,-0.25,1.24],"fov":0.45}` = left

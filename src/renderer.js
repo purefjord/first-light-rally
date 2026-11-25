@@ -1208,16 +1208,34 @@ void main() {
       specular += vec3(1.31, 0.86, 0.46) * glint * film * warmLight;
     }
   } else if (mat == 21) {
-    // Tyre mark (marks.js): colour = (position across the tread, stage
-    // distance, -, opacity). Rubber smears in streaks along the travel, with
-    // ragged soft edges; it is slightly polished.
+    // Tyre mark (marks.js): colour = (position across the tread, stage distance, snow rut flag,
+    // opacity). One specular evaluation serves both kinds (fxc inlines every call site).
     float across = tint.r, along = tint.g;
-    float streak = noise21(vec2(across * 6.0, along * 0.45)) * 0.55 + noise21(vec2(across * 17.0, along * 2.1)) * 0.45;
-    float edge = 1.0 - smoothstep(0.55, 1.0, abs(across * 2.0 - 1.0) + 0.25 * (noise21(vec2(along * 3.0, across)) - 0.5));
-    alpha = tint.a * edge * mix(0.45, 1.0, smoothstep(0.3, 0.7, streak));
-    base = vec3(0.0032, 0.0031, 0.0033);
-    float alphaSquared = filteredAlphaSquared(0.45, normalVariance(geometryNormal));
-    specular += directSunlight() * specularSun(n, view, alphaSquared, vec3(0.04)) * warmLight * 0.6;
+    float markRough = 0.45, markSpec = 0.6;
+    if (tint.b > 0.5) {
+      // Snow rut: a compacted, slightly icy floor printed with the tread's chevrons, between
+      // berms of pushed-up snow; ragged where the bank crumbles back in.
+      float x = abs(across * 2.0 - 1.0);
+      float crumble = 0.12 * (noise21(vec2(along * 4.0, across * 3.0)) - 0.5);
+      float floor = 1.0 - smoothstep(0.58, 0.7, x + crumble);
+      float chevron = smoothstep(0.35, 0.65, fract(along * 6.5 + x * 0.9 + crumble * 2.0));
+      float printed = mix(1.0, 0.86 + 0.14 * chevron, detailVisibility(vec2(along * 6.5, x)));
+      float berm = smoothstep(0.62, 0.78, x) * (1.0 - smoothstep(0.86, 1.0, x + crumble));
+      // Compacted, wetted floor reads darker than the snow or slush around it; berms blend in.
+      base = mix(vec3(0.34, 0.38, 0.43) * printed, vec3(0.82, 0.85, 0.88), berm);
+      base *= 0.92 + 0.12 * noise21(vec2(along * 1.7, across * 5.0));
+      alpha = tint.a * mix(0.8, 0.45, berm) * (1.0 - smoothstep(0.88, 1.0, x + crumble));
+      markRough = mix(0.32, 0.6, berm);
+      markSpec = 0.7 * floor;
+    } else {
+      // Rubber smears in streaks along the travel, with ragged soft edges; slightly polished.
+      float streak = noise21(vec2(across * 6.0, along * 0.45)) * 0.55 + noise21(vec2(across * 17.0, along * 2.1)) * 0.45;
+      float edge = 1.0 - smoothstep(0.55, 1.0, abs(across * 2.0 - 1.0) + 0.25 * (noise21(vec2(along * 3.0, across)) - 0.5));
+      alpha = tint.a * edge * mix(0.45, 1.0, smoothstep(0.3, 0.7, streak));
+      base = vec3(0.0032, 0.0031, 0.0033);
+    }
+    float alphaSquared = filteredAlphaSquared(markRough, normalVariance(geometryNormal));
+    specular += directSunlight() * specularSun(n, view, alphaSquared, vec3(0.04)) * warmLight * markSpec;
   } else if (mat == 20) {
     // Gneiss blocks (rocks.js): mottled tone projected on the planes the face
     // looks along, faint dipping strata, and snow lying on the top faces.
