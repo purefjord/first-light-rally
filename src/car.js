@@ -2,6 +2,7 @@ import { MAT, modelMatrix, multiplyMatrices, vehicleLampLevel } from "./renderer
 import { CarGeometry } from "./car-geometry.js";
 import { bodyStations, profile, sidePoint, softenContact, topPoint } from "./car-surface.js";
 import { UNLOADED_RADIUS } from "./physics.js";
+import { cage } from "./rally-kit.js";
 
 const paint = "#bf2e1c";
 const flarePaint = "#b82b1b";
@@ -288,6 +289,7 @@ function exterior(mesh, glass, detailed, driver = true) {
   }
   planeBox(mesh, 0, -.310, 0, 1.57, .038, 3.82, trim, MAT.RUBBER);
   glazing(mesh, glass, detailed);
+  cage(mesh, !detailed ? "low" : driver ? "high" : "inspection");
   if (detailed) cabinSilhouettes(mesh, driver);
   else {
     planeBox(mesh, 0, .361, .584, 1.36, .15, .337, "#232827", MAT.LEATHER);
@@ -360,14 +362,14 @@ function glazing(mesh, glass, detailed) {
 
 function cabinSilhouettes(mesh, driver) {
   planeBox(mesh, 0, 0.363, 0.599, 1.40, 0.15, 0.343, "#202427", MAT.RUBBER);
-  planeBox(mesh, -0.39, 0.448, 0.487, 0.49, 0.16, 0.174, "#25292a", MAT.RUBBER);
+  planeBox(mesh, -0.37, 0.448, 0.487, 0.44, 0.16, 0.174, "#25292a", MAT.RUBBER);
   for (const x of [-0.391, 0.391]) {
     const seat = (dx, y, z) => [x + dx, y, z];
     mesh.quad(seat(-0.21, 0.270, -0.42), seat(0.21, 0.270, -0.42),
       seat(0.16, 0.616, -0.565), seat(-0.16, 0.616, -0.565), "#2e3438", MAT.LEATHER);
     mesh.quad(seat(0.19, 0.260, -0.49), seat(-0.19, 0.260, -0.49),
       seat(-0.16, 0.608, -0.609), seat(0.16, 0.608, -0.609), "#35383a", MAT.LEATHER);
-    tube(mesh, seat(0, 0.611, -0.578), seat(0, 0.710, -0.600), 0.084, "#33393a", MAT.LEATHER, 10, 0.071);
+    tube(mesh, seat(0, 0.611, -0.578), seat(0, 0.690, -0.596), 0.078, "#33393a", MAT.LEATHER, 10, 0.066);
     mesh.quad(seat(-0.21, -0.14, -0.36), seat(0.21, -0.14, -0.36),
       seat(0.21, 0.270, -0.42), seat(-0.21, 0.270, -0.42), "#2e3438", MAT.LEATHER);
     mesh.quad(seat(-0.20, -0.14, .02), seat(0.20, -0.14, .02),
@@ -378,10 +380,6 @@ function cabinSilhouettes(mesh, driver) {
     }
     tube(mesh, seat(-0.15, 0.306, -0.415), seat(-0.143, 0.600, -0.541), 0.020, "#55534a", MAT.LEATHER, 6);
     tube(mesh, seat(0.15, 0.306, -0.415), seat(0.143, 0.600, -0.541), 0.020, "#55534a", MAT.LEATHER, 6);
-  }
-  for (const side of [-1, 1]) {
-    tube(mesh, [side * .634, .277, -.842], [side * .531, .729, -.586], .019, "#696b64", MAT.METAL, 8);
-    tube(mesh, [side * .552, .723, -.595], [-side * .576, .315, -1.14], .015, "#646760", MAT.METAL, 8);
   }
   if (!driver) return;
   const cx = -0.364;
@@ -1114,7 +1112,6 @@ function cockpit(mesh) {
     tube(mesh, [side * 0.566, 0.792, 0.193], [side * 0.567, 0.777, -0.722], 0.032, "#363a39", MAT.LEATHER, 9);
     planeBox(mesh, side * 0.744, 0.17, -0.025, 0.112, 0.299, 1.25, "#393d3c", MAT.LEATHER);
     tube(mesh, [side * .694, .307, -.545], [side * .714, .319, .650], .013, "#6b5b49", MAT.LEATHER, 8);
-    planeBox(mesh, side * 0.682, 0.175, 0.061, 0.067, 0.064, 0.479, "#303432", MAT.LEATHER);
     planeBox(mesh, side * 0.637, 0.192, 0.175, 0.040, 0.042, 0.134, "#575c57", MAT.METAL);
     mirror(mesh, side);
   }
@@ -1494,7 +1491,7 @@ export function createCar(renderer) {
   };
   const high = makeBody(true);
   const low = makeBody(false);
-  const interior = upload(cockpit);
+  const interior = upload(mesh => { cockpit(mesh); cage(mesh, "cockpit"); });
   const dashGlass = upload(cockpitGlass);
   const sunShade = upload(cabinSunShade);
   const rollingWheel = upload(wheel);
@@ -1642,3 +1639,13 @@ export function createCar(renderer) {
     },
   };
 }
+
+// Test hooks for tools/test-kit.mjs (the fit test): cage-free cabin parts and sight lines.
+export const fitting = {
+  cockpit, cabinSilhouettes, eyePoint, dials: [speedDial, rpmDial, boostDial],
+  arms(steer) {
+    const body = modelMatrix([0, 0, 0]);
+    const wheel = multiplyMatrices(modelMatrix(steeringOrigin, 0, -0.36), modelMatrix([0, 0, 0], 0, 0, steer * 2.75));
+    return [-1, 1].map(side => armPose(body, wheel, side));
+  },
+};

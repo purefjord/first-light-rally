@@ -4,7 +4,8 @@
 brakes, wing, driver, paint, glowing rotors); M7 FX mostly done (exhaust steam, lens flare,
 replay DoF, road vibration); M9 mostly done (lazy shader linking: cold start 5.85 → 5.1 s, warm
 1.3 s; README/RENDERING/VALIDATION/CREDITS rewritten for 2.0; tagged v2.0-rc1). Open: M8 sound
-(needs the user's ears) and the user's verdict on the look → then tag v2.0.**
+(needs the user's ears) and the user's verdict on the look → then tag v2.0. M10 rally kit
+(user-requested 2026-11-25): M10a cage done; next M10b seats + crew (co-driver).**
 603 KB / 1,400 KB. Tests green (qa-sim, qa-dynamics, node --test 10/10, qa-production),
 run times bit-identical (1:52.993 / 1:53.736 / 1:53.636). Whole frame 4.8 ms GPU median
 (p95 5.3) at 1080p on the Arc B580 (headless runs vary ±0.5 ms). Page ready ~4.7 s (was 2.55 s before M3: ~1.1 s shader compile, ~0.4 s trees +
@@ -111,6 +112,27 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b
   noise floor (PSNR 44–58 dB both ways, edge-only). New permanent tools: `tools/shader-cost.py`
   (capture + cold per-program link times, ablation timing) and `tools/test-audio.mjs` (worklet
   finite/bounded/DC/CPU, load vs overrun vs idle levels, gallery T30, valley first echo).
+- **2026-11-25 (late)** — User asked whether an enthusiast would see all the kit on and in the
+  car. A close-up audit (cockpit, both windows, rear window, top, wheel, underside) found the
+  outside mostly complete. Inside there was no co-driver, a two-tube "cage" and box seats; the
+  pedals, handbrake, extinguisher and intercom were missing; there were no wipers, the mirrors
+  showed grey probe light and the livery was thin. The user keeps the road-car dash and chose
+  "1980s with some retrofits"; plan in PLAN.md M10. **M10a cage:** `src/rally-kit.js` holds the
+  cage as data tables in car-local metres, drawn by the cockpit, exterior (low/high) and
+  inspection meshes. It follows the App. J 253-8 layout: main hoop with diagonal, front hoop
+  along the A-pillars, roof longitudinals, roof X, X door bars, harness bar and rear stays, with
+  mandrel bends, joint spheres, padding beside the helmets, gussets and floor plates. Satin
+  *diffuse* enamel, because the IBL probe is captured outside the car and a glossy cage mirrored
+  open sky under the roof. New `tools/test-kit.mjs` fit test: decodes the CarGeometry command
+  streams of the cockpit and cabin parts (tubes as open frusta, boxes, grids, mouldings,
+  ellipsoids), plus the driver's arms at five steering angles. It checks every member, in 5 mm
+  steps, against them and against the body shell (bounded glass planes, roof and headers, side
+  profile, floor, wheel tubs). It also checks sight lines to the dials, the mirror and a ±15° road
+  fan. It found real clashes: the headrests sat behind the hoop plane, the door armrests (removed,
+  as in a rally car) and the rear-glass tumblehome. The hoop now bends forward above the
+  headrests, and the stays and diagonal leave from its shoulder. Minimum clearance is 9.8 mm.
+  Gates: run times bit-identical, node --test 16/16, qa-production green, GPU median 4.92 → 4.86
+  ms (noise), +10.3 KB, cold start 4.64–4.70 s. Frames: `docs/shots/m10a/`.
 
 ## NEXT STEPS
 1. Start the server (from the project folder): `node tools/build.mjs; node tools/serve.mjs`
@@ -142,7 +164,8 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b
    file, commit.
 
 Tests: `node tools/build.mjs; node tools/qa-sim.mjs; node tools/qa-dynamics.mjs;
-node --test tools/test-runs.mjs tools/test-qa-gpu.mjs; node tools/qa-production.mjs`
+node --test tools/test-runs.mjs tools/test-qa-gpu.mjs tools/test-audio.mjs tools/test-kit.mjs;
+node tools/qa-production.mjs`
 Perf: `uv run --with playwright python tools/shots.py <out> --skip-intro --stop 500 --gpu`
 
 ## What exists

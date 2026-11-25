@@ -147,7 +147,7 @@ screenshots from fixed stations in `docs/shots/<milestone>/`, STATUS.md updated,
 - If size gets tight: a build-time GLSL/JS whitespace and identifier minifier (own code, no deps).
 - Final docs, credits, v2.0 tag.
 
-### M10 — Rally kit: everything an enthusiast expects to see *(planned 2026-11-25; awaiting go-ahead)*
+### M10 — Rally kit: everything an enthusiast expects to see *(go-ahead 2026-11-25: "1980s with some retrofits", order mine; M10a cage done)*
 
 **Why:** an audit of close-up renders (cockpit, side window, rear window, top, wheel, underside)
 found the outside mostly complete. The inside is a road car with one passenger. There is no
@@ -156,7 +156,7 @@ intercom are missing. There are no wipers, the mirrors show grey probe light ins
 and the livery is thin. **The road-car dash, vents and radio stay** (user decision 2026-11-25). The
 kit goes in around them, as in a road-based rally car.
 
-**Period:** the Varden S4 is a mid-1980s Group B-style car, so the kit is 1980s too. That means a
+**Period (user decision: "1980s with some retrofits"):** the Varden S4 is a mid-1980s Group B-style car, so the kit is 1980s too. The retrofits are the kind a historic rally car carries today: FIA harnesses, a plumbed extinguisher, a digital trip meter, an intercom, padding, an X roof brace and X door bars. That means a
 painted steel cage with padding, fibreglass buckets, 6-point harnesses, a mechanical trip meter,
 an H-pattern dogbox lever, no HANS and no carbon. All sponsors and brands are invented; no real
 marks are used.

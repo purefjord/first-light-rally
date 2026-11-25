@@ -10,10 +10,11 @@ Browser rally time-trial (WebGL 2 + Web Audio), single offline HTML. Claude is o
 
 ## Commands (Node, no installs; this project uses node, not bun)
 - Build: `node tools/build.mjs` · Serve: `node tools/serve.mjs` → http://127.0.0.1:4173/first-light-rally/
-- Tests: `node tools/qa-sim.mjs` · `node tools/qa-dynamics.mjs` · `node --test tools/test-runs.mjs tools/test-qa-gpu.mjs tools/test-audio.mjs` · `node tools/qa-production.mjs`
+- Tests: `node tools/qa-sim.mjs` · `node tools/qa-dynamics.mjs` · `node --test tools/test-runs.mjs tools/test-qa-gpu.mjs tools/test-audio.mjs tools/test-kit.mjs` · `node tools/qa-production.mjs`
 - Audio lab (M8): `node tools/audio-trace.mjs OUT.json dry` then `uv run --with playwright --with numpy --with scipy --with matplotlib --with pyloudnorm python tools/audio-lab.py OUT.json OUTDIR [--sweep] [--legacy] [--solo engine] [--view cockpit|trackside] [--start S --seconds N]`: renders the real Web Audio graph offline in Chrome → WAV + loudness/true-peak/click report + spectrogram and order map. `node tools/engine-bench.mjs` checks worklet cost/stability in Node. The user judges sound by ear; send loudness-matched A/B WAVs.
 - Shader compile cost (server running): `uv run --with playwright python tools/shader-cost.py capture OUTDIR` (cold link ms per program); `... time VERT FRAG [FRAG...]` for ablations. Cold start: `uv run --with playwright python tools/load-time.py` (budget 5 s; 4.6 s at M9c).
 - Screenshots (server must be running): `uv run --with playwright python tools/shots.py <outdir>` — uses installed Chrome (`--channel chrome`), real GPU via ANGLE D3D11. Add `?qa` URLs only via the tool.
+- Rally kit fit test (M10): `node tools/test-kit.mjs --report` lists every cage member's worst clearance to the body shell, cabin parts and the driver's arms (≥ 8 mm), plus sight lines. Kit geometry lives as data tables in `src/rally-kit.js`.
 
 ## Layout
 `src/` runtime modules (bundled by `tools/build.mjs` — only `import {..} from './x.js';` single-line form is supported). `tools/` build, server, QA. `docs/` plan/status/shots.
