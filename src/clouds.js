@@ -176,6 +176,7 @@ void main() {
   for (int i = 0; i < STEPS; i++) {
     vec3 p = eye + ray * t;
     float d = density(p, false);
+    float coverage = d > 0.002 ? weather(p.xz * 0.001) : 0.0;
     if (d > 0.002) {
       float od = 0.0;
       float stride = 30.0;
@@ -203,9 +204,9 @@ void main() {
       ms *= mix(powder, 1.0, smoothstep(0.2, 0.9, c));
       float h = (p.y - BOTTOM) / (TOP - BOTTOM);
       // Sky light is occluded by the cloud body above: thick bases go dark in the middle and stay
-      // light at the thin edges (one cheap sample 180 m up, coverage only).
-      float above = density(p + vec3(0.0, 180.0, 0.0), true);
-      float open = exp(-above * SIGMA * 180.0 * 0.35);
+      // light at the thin edges. The local coverage times the cloud depth still above this point
+      // stands in for the column's density (no extra 3D-noise density call: link time).
+      float open = exp(-coverage * shapeControl.y * clamp((0.75 - h) * 3.0, 0.0, 1.0) * SIGMA * 180.0 * 0.5);
       vec3 ambient = mix(skyBottom * 0.55, skyTop, h) * 0.85 * mix(0.35, 1.0, open);
       vec3 inscatter = sunIlluminance * ms + ambient;
       float extinction = d * SIGMA;
