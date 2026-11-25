@@ -935,13 +935,20 @@ float carGrimeMask(out vec3 albedo) {
   // Rotated off the axes: value noise on an aligned lattice reads as squares.
   vec3 q = mat3(0.80, 0.36, -0.48, -0.48, 0.80, -0.36, 0.36, 0.48, 0.80) * (attached ? local * 1.7 : p);
   float amount = carFrame.w;
-  if (attached && length(local) < 0.36 && mat != 18) {
+  bool wheel = attached && length(local) < 0.36 && mat != 18;
+  vec2 at = mat2(0.8, -0.6, 0.6, 0.8) * local.yz;
+  // Spray streaks run back along the flank, sloping slightly down; sheared off the lattice.
+  vec2 streakAt = attached ? vec2(q.z * 2.6, q.y * 17.0) + q.x * 3.0
+    : vec2(p.z * 2.6 + p.y * 0.7, p.y * 17.0 + p.z * 0.9) + p.x * 3.0;
+  // One two-octave noise serves both the wheel dust and the flank streaks (each pixel needs
+  // only one): every noise call is inlined into this giant shader and costs link time.
+  float n = noise21(wheel ? at * 34.0 + local.x * 9.0 : streakAt) * 0.6
+    + noise21(wheel ? at * 97.0 : streakAt * vec2(2.7, 1.9) + 4.0) * 0.4;
+  n = mix(0.5, n, detailVisibility(wheel ? at * 97.0 : streakAt * 2.0));
+  if (wheel) {
     // Rims, rotors and calipers: brake dust and dried road film, carried by the
     // (rotating) part itself, heaviest in the barrel and towards the hub face.
     float r = length(local.yz);
-    vec2 at = mat2(0.8, -0.6, 0.6, 0.8) * local.yz;
-    float n = noise21(at * 34.0 + local.x * 9.0) * 0.6 + noise21(at * 97.0) * 0.4;
-    n = mix(0.5, n, detailVisibility(at * 97.0));
     float dust = 0.38 + 0.4 * smoothstep(0.15, 0.225, r) + 0.3 * (1.0 - smoothstep(0.07, 0.112, local.x));
     float cover = clamp((dust * mix(0.75, 1.1, amount) + (n - 0.5) * 0.6) * 0.9, 0.0, 0.9);
     albedo = mix(vec3(0.05, 0.042, 0.035), vec3(0.17, 0.16, 0.15), smoothstep(0.6, 0.85, n));
@@ -961,13 +968,9 @@ float carGrimeMask(out vec3 albedo) {
   // Wheel spray coats the flanks, not the panels facing the sky.
   float upward = smoothstep(0.35, 0.8, dot(normalize(norm), u));
   float mask = max(low, max(fan * sideFace * (1.0 - upward), tail * 0.85));
-  // Spray streaks run back along the flank; droplets speckle the edges.
-  // Streaks run back along the flank, sloping slightly down; sheared off the lattice.
-  vec2 streakAt = attached ? vec2(q.z * 2.6, q.y * 17.0) + q.x * 3.0
-    : vec2(p.z * 2.6 + p.y * 0.7, p.y * 17.0 + p.z * 0.9) + p.x * 3.0;
-  float streak = noise21(streakAt) * 0.6 + noise21(streakAt * vec2(2.7, 1.9) + 4.0) * 0.4;
+  // Droplets speckle the edges.
+  float streak = n;
   float speck = noise21(q.zy * 41.0 + q.x * 7.0);
-  streak = mix(0.5, streak, detailVisibility(streakAt * 2.0));
   speck = mix(0.5, speck, detailVisibility(q.zy * 41.0));
   float cover = smoothstep(0.32, 0.62, mask * amount * 1.25 + (streak - 0.5) * 0.55 + (speck - 0.5) * 0.25)
     * smoothstep(0.02, 0.2, mask);   // noise alone must not speckle clean panels
@@ -1136,14 +1139,15 @@ void main() {
       float cell = floor(roadS / 6.5);
       vec4 h = vec4(hash21(vec2(cell, 7.0)), hash21(vec2(cell, 3.0)), hash21(vec2(cell, 11.0)), hash21(vec2(cell, 17.0)));
       float crackS = (cell + 0.15 + 0.7 * h.x) * 6.5 + roadLat * (h.y - 0.5) * 0.16
-        + (noise21(vec2(roadLat * 1.7, cell * 3.1)) - 0.5) * 0.22 + (noise21(vec2(roadLat * 9.0, cell)) - 0.5) * 0.03;
+        + (noise21(vec2(roadLat * 1.7, cell * 3.1)) - 0.5) * 0.22 + 0.015 * sin(roadLat * 19.0 + cell * 1.7) * sin(roadLat * 5.3 + cell);
       float reach = step(mix(-4.6, -0.5, h.z), roadLat) * step(roadLat, mix(0.5, 4.6, h.w)) * step(0.3, h.y);
-      float halfWidth = 0.012 + 0.008 * noise21(vec2(roadLat * 2.3, cell));
+      // Small variations by sine products, not noise: each noise call is inlined (link time).
+      float halfWidth = 0.016 + 0.004 * sin(roadLat * 4.6 + cell * 3.7) * sin(roadLat * 1.9 + cell);
       float crack = clamp((halfWidth - abs(roadS - crackS)) / span + 0.5, 0.0, 1.0)
         * min(1.0, 2.0 * halfWidth / span) * reach;
-      float seam = abs(roadLat - 0.07 - (noise21(vec2(roadS * 0.31, 1.0)) - 0.5) * 0.09);
+      float seam = abs(roadLat - 0.07 - 0.045 * sin(roadS * 0.59) * sin(roadS * 0.23 + 1.0));
       crack = max(crack, clamp((0.02 - seam) / span + 0.5, 0.0, 1.0) * min(1.0, 0.04 / span)
-        * smoothstep(0.35, 0.5, noise21(vec2(roadS * 0.06, 4.0))));
+        * smoothstep(0.35, 0.5, 0.5 + 0.5 * sin(roadS * 0.11 + 4.0) * sin(roadS * 0.047 + 1.3)));
 
       // Repair patches: a lane-wide rectangle of newer, darker asphalt with a
       // sealed joint all round, a few per kilometre.
