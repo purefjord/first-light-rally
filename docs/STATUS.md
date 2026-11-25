@@ -248,14 +248,14 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b
     and dusted it with brake grime. Nothing inside the cabin box gets grime now.
   - **Gates:** times bit-identical, 16/16, qa-production green, GPU median 4.63 ms (scale 1),
     cold start 4.69–4.75 s, build 692.2 KB. M10 total is +66 KB, over my 60 KB budget; the
-    hard limit is unaffected. Frames: .
+    hard limit is unaffected. Frames: `docs/shots/m10f/`.
 - **2026-11-25 (late)** — User: arms, torso and hands "still have a ways to go to photorealism". **M10g:**
   - **Hands:** articulated race gloves sized from anthropometry (phalanx lengths, finger radii,
     knuckle spacing), with a thenar pad, thumb, suede palm against a navy back, and a gauntlet
     with strap. The grip model is a power grip on a thin cylinder: the palm lies tangent to the
     rim or book edge, the fingers' PIP, DIP and tip sit on a circle round the axis at chord
     lengths equal to the phalanges, and the thumb wraps the other way. The wrist follows from the
-    palm; the driver's IK now reaches for .
+    palm; the driver's IK now reaches for `wheelWrist(side)`.
   - **Torso:** relief for the pectorals, sternum, belly, scapulae and spine groove, plus drape
     folds between the straps and the lap belt. Deltoid caps blend the sleeves in, and the
     harness follows the relief.
@@ -263,11 +263,11 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b
   - **Book:** moved to reading distance; elbows rest by the torso.
   - **Cloth material (MAT.CLOTH = 22):** fine weave plus a soft grazing sheen, kept subtle; the
     first version made Nomex look like satin.
-  - **Gotchas:**  rings run normal → binormal, opposite to , so their grid
+  - **Gotchas:** `tubePath` rings run normal → binormal, opposite to `ring()`, so their grid
     is always flipped. A grid's winding follows its frame's handedness, not the hand's side. In
     the sunlit wheel area, inside-out normals read as pale sky-lit gloves, not dark ones.
   - **Gates:** times bit-identical, 16/16, qa-production green, GPU median 4.63 ms, cold start
-    4.71 s, 701.5 KB.
+    4.71 s, 701.5 KB. Frames: `docs/shots/m10g/`.
 
 ## NEXT STEPS
 1. Start the server (from the project folder): `node tools/build.mjs; node tools/serve.mjs`
