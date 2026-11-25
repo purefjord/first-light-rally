@@ -329,6 +329,31 @@ uniform sampler2D aoMap;
 uniform float debugView; // 0 picture, 1 motion vectors (px), 2 ambient occlusion
 uniform vec3 balance;    // white balance gains (camera "daylight" setting at dawn)
 uniform samplerCube probeMap;
+uniform sampler2D flareMap;  // a coarse bloom level: only the sun survives the threshold
+uniform float flare;
+// Lens ghosts and halo (Chapman's screen-space flare): reflections between lens
+// elements image the brightest sources mirrored through the optical centre.
+// Sampling the blurred scene keeps them occluded exactly like the sun is.
+vec3 lensFlare(vec2 uv, float exposure) {
+  vec2 mirrored = vec2(1.0) - uv;
+  vec2 step = (vec2(0.5) - mirrored) * 0.38;
+  vec3 tints[5] = vec3[](vec3(1.0, 0.62, 0.30), vec3(0.35, 0.75, 1.0), vec3(0.75, 0.45, 1.0),
+    vec3(0.45, 1.0, 0.65), vec3(1.0, 0.85, 0.55));
+  vec3 sum = vec3(0.0);
+  for (int i = 0; i < 5; i++) {
+    vec2 at = mirrored + step * (float(i) + 0.35);
+    float weight = pow(max(0.0, 1.0 - length(vec2(0.5) - at) / 0.75), 2.0);
+    vec2 spread = (at - 0.5) * 0.012;
+    vec3 s = vec3(texture(flareMap, at - spread).r, texture(flareMap, at).g, texture(flareMap, at + spread).b);
+    sum += max(s * exposure - 1.5, vec3(0.0)) * tints[i] * weight * (i == 2 ? 0.4 : 1.0);
+  }
+  vec2 ring = normalize(vec2(0.5) - mirrored + 1e-5) * 0.42;
+  vec2 at = mirrored + ring;
+  float weight = pow(max(0.0, 1.0 - length(vec2(0.5) - at) / 0.75), 2.0);
+  sum += max(texture(flareMap, at).rgb * exposure - 1.5, vec3(0.0)) * vec3(0.9, 0.85, 1.0) * weight * 0.5;
+  // Soft limit: a ghost is a broad, dim disc, never a second sun.
+  return sum / (1.0 + luma(sum) * 0.08);
+}
 vec3 agxContrast(vec3 x) {
   vec3 x2 = x * x;
   vec3 x4 = x2 * x2;
@@ -372,7 +397,9 @@ void main() {
   vec3 detail = c - n * 0.25;
   c = max(c + detail * look.y / (1.0 + luma(abs(detail)) * 4.0), vec3(0.0));
   c = mix(c, texture(bloomMap, uv).rgb, look.x);
-  c *= texture(exposureMap, vec2(0.5)).r * balance;
+  float exposure = texture(exposureMap, vec2(0.5)).r;
+  c *= exposure * balance;
+  if (flare > 0.0) c += lensFlare(uv, exposure) * flare;
   vec2 q = uv - 0.5;
   c *= 1.0 - look.z * smoothstep(0.18, 0.85, dot(q, q) * 2.2);
   vec3 display = agx(c);
@@ -409,7 +436,7 @@ export class PostPipeline {
         adapt: make(adapt, ['meterMap', 'previous', 'control']),
         bloomDown: make(bloomDown, ['source', 'texel', 'first']),
         bloomUp: make(bloomUp, ['source', 'texel', 'spread']),
-        final: make(finalPass, ['colorMap', 'bloomMap', 'exposureMap', 'texel', 'look', 'grade',
+        final: make(finalPass, ['colorMap', 'bloomMap', 'exposureMap', 'texel', 'look', 'grade', 'flareMap', 'flare',
           'motionMap', 'aoMap', 'debugView', 'balance', 'probeMap']),
       };
     } catch (error) {
@@ -425,7 +452,7 @@ export class PostPipeline {
     this.exposureIndex = 0;
     this.exposureValid = false;
     this.lastTime = 0;
-    this.settings = { bloom: 0.055, sharpen: 0.22, vignette: 0.22, grain: 0.018,
+    this.settings = { bloom: 0.055, flare: 0.03, sharpen: 0.22, vignette: 0.22, grain: 0.018,
       slope: 1.05, power: 1.4, saturation: 1.2, compensation: -0.1, shutter: 1 / 90,
       balance: [0.9, 1.0, 1.16] };
     this.meterTarget = this.target(LUM_W, LUM_H, gl.RG16F, gl.RG, gl.HALF_FLOAT, gl.LINEAR, true);
@@ -658,6 +685,8 @@ export class PostPipeline {
       gl.uniform1f(u.debugView, settings.debugView ?? 0);
       gl.uniform3fv(u.balance, settings.balance);
       gl.uniform1i(u.probeMap, 14);
+      gl.uniform1i(u.flareMap, this.bind('flare', 19, this.bloom[4].texture));
+      gl.uniform1f(u.flare, settings.flare ?? 0);
     });
     gl.activeTexture(gl.TEXTURE0);
     gl.enable(gl.DEPTH_TEST);

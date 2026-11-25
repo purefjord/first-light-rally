@@ -1,9 +1,10 @@
 import { REPLAY_HZ } from './run.js';
 
-const MAX_LIFE = 1.58;
+const MAX_LIFE = 2.1;
 const WATER = [.77, .84, .89];
 const MIST = [.70, .79, .84];
 const SNOW = [.88, .91, .87];
+const STEAM = [.84, .86, .88];
 const WIND_X = .48;
 const WIND_Z = -.19;
 
@@ -76,7 +77,9 @@ export class Spray {
   }
 
   emit(pose, tick) {
-    if (!pose || pose.speed < 3) return;
+    if (!pose) return;
+    this.exhaust(pose, tick);
+    if (pose.speed < 3) return;
     const pace = Math.min(1, (pose.speed - 3) / 22);
     for (let index = 0; index < pose.wheels.length; index++) {
       const wheel = pose.wheels[index];
@@ -116,6 +119,29 @@ export class Spray {
           this.drops.push(sprayMist(nozzle, random(seed + 7), random(seed + 8), strength));
         }
       }
+    }
+  }
+
+  // Cold-air condensation from the twin tailpipes: puffs that swell, drift
+  // with the wind, rise a little and thin out; thicker on throttle and revs.
+  exhaust(pose, tick) {
+    const load = Math.min(1, .3 + (pose.throttle || 0) * .45 + Math.min(1, (pose.rpm || 900) / 7500) * .35);
+    const sin = Math.sin(pose.heading), cos = Math.cos(pose.heading);
+    for (let pipe = 0; pipe < 2; pipe++) {
+      const seed = tick * 73 + pipe * 91943 + 7;
+      if (random(seed) > .95 * load) continue;
+      const px = .625 + (pipe ? .057 : -.057), pz = -2.24;
+      const r = random(seed + 1), v = random(seed + 2);
+      const jet = 1.2 + load * 2.2;
+      this.drops.push({
+        x: pose.x + px * cos + pz * sin, y: pose.y - .337, z: pose.z - px * sin + pz * cos,
+        vx: (pose.vx || 0) * .55 - sin * jet + (r - .5) * .5,
+        vy: .15 + v * .25,
+        vz: (pose.vz || 0) * .55 - cos * jet + (v - .5) * .5,
+        gravity: -.45, drag: 2.8, life: .8 + r * 1.2, width: .035 + v * .03,
+        swell: 9, opacity: .025 + load * .035, stretch: 1, angle: (r - .5) * 3,
+        color: STEAM, time: tick / REPLAY_HZ
+      });
     }
   }
 

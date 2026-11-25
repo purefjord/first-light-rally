@@ -765,7 +765,11 @@ function initialize() {
     else heatBrakes(pose, phase === 'running' || (phase === 'replay' && !replayPaused) ? dt : 0);
     pose.brakeHeat = brakeHeat;
     scene.vehicle = pose;
-    if (phase === 'photo') photoFrames++;
+    if (phase === 'photo') {
+      photoFrames++;
+      // Fixed 60 Hz clock so look-dev frames are repeatable (exhaust, spray).
+      spray.update(pose, 2 + photoFrames / 60);
+    }
     const still = inspecting && !inspectionDrag && !currentPad && !capture;
     const cameraKey = still ? scene.eye.join(',') + '|' + scene.target.join(',') + '|' +
       scene.fov + '|' + ui.world.clientWidth + 'x' + ui.world.clientHeight : '';
@@ -872,7 +876,7 @@ function initialize() {
     for (let step = 0; step < Math.round(settle / STEP); step++) stepCar(car, hold, STEP);
     previous = copyPose(car);
     displayed = previous;
-    spray.clear();
+    spray.clear(2);
     cameras.reset();
     photoShot = { view, eye, target, fov, at, height, side, aim, from, heat };
     photoFrames = 0;
