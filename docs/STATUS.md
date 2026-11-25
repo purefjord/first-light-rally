@@ -294,6 +294,29 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b
   - **Gates:** times bit-identical, 17/17, qa-production green, 710.9 KB. Frames:
     `docs/shots/snow/`.
 
+- **2026-11-25 (post-2.0 extras)** — User: "Optional extras yes". Done, each gated (times
+  bit-identical, 17/17, production OK) and committed with shots:
+  snow roost (`82afe31`); spindrift plumes off the high crests (`b3f2c1e`, `src/spindrift.js`);
+  **headlight beams** (`b1af496`): post pass before TAA, 12 jittered samples along the view ray to
+  depth through a colour-only FBO sharing the scene colour, same lamp model + HG phase; subtle in
+  daylight mist by physics (extinction ~0.009/m), visible lamp haze in the gallery; no measurable GPU
+  cost. **Glass grime** (`462feeb`): salt droplets (round, per-cell jittered, in each pane's plane)
+  and airflow streaks, heaviest low/at the pillars, sun veiling haze; new cockpit inner windscreen
+  pane (alpha ~0 = film only). Streaks are analytic: a noise21 call cost ~0.1 s cold start.
+  **Steep-face snow** (`790546a`): runnels on the dominant side plane stretched 7x vertically instead
+  of round blotches; a fall-line direction field swirled into contour rings around knolls, avoid.
+  **Crew** (`a61d056`): stitched suit seams on the lofted torso; balaclava/eye slot/eyes faintly
+  through the smoked visor; **visor normals were inverted since M10f** (Fresnel pinned at 1 = chrome
+  mirror), fixed with `grid(..., true)`. Vertex colours are squared to linear: pick sRGB values for
+  the linear albedo you want.
+  Investigated "shadow-map stair steps on the road edge": **not shadows** (identical with the shadow
+  lookup forced lit). Two non-shadow causes: (1) the edge-line paint wear (`mat == 11` road branch)
+  thresholds axis-aligned value noise at 6.3/m into chunky dark flakes; (2) the plough-bank slush toe
+  (`mat == 3` roadSpace branch, `outside = abs(roadLat) - 4.4`) zigzags into triangular teeth with the
+  bank's segment spacing, which suggests the per-vertex roadLat on the bank does not match its
+  geometric lateral, so the isoline follows triangle diagonals. Not fixed yet.
+  Cold start now 4.95-4.99 s (budget 5 s): the next shader addition must pay for itself.
+
 ## NEXT STEPS
 1. Start the server (from the project folder): `node tools/build.mjs; node tools/serve.mjs`
    → http://127.0.0.1:4173/first-light-rally/ (add `?qa` for the QA API).
@@ -304,11 +327,11 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b
    user yet. Fix anything they flag first.
 4. **v2.0 is tagged.** The user still owes an ear verdict on the engine listening pack (rendered
    with `audio-trace.mjs --flat` + audio-lab, sent 2026-11-25); treat as good until then.
-   Snow contact sound and snow ruts are done (post-2.0). Optional next: spindrift off ridges,
-   volumetric headlight cones (mist, gallery), windscreen grime, crew detail (seams, balaclava),
-   older scenery leftovers below; snow ruts could add thrown-snow spray and deeper geometry. Cold start is 4.6 s (M9c). M7 leftovers: spindrift off
-   ridges, volumetric headlight cones in mist/gallery. M6 leftovers: tyre sidewall lettering
-   outside inspection, glass grime. Car views (also `aim`/`from` car-local, e.g.
+   Post-2.0 extras are done (snow sound, ruts, roost, spindrift, beams, glass grime, steep-face
+   snow, crew seams/visor; see the session log). **Cold start is 4.95-4.99 s against a 5 s budget**:
+   measure `load-time.py` x3 after any shader change. Remaining leftovers: the plough-bank slush
+   teeth and the chunky edge-line wear (diagnosed in the log, not shadows); tyre sidewall
+   lettering outside inspection. Car views (also `aim`/`from` car-local, e.g.
    `{"s":200,"view":"trackside","from":[-1.9,-0.2,1.9],"aim":[-0.85,-0.25,1.24],"fov":0.45}` = left
    front wheel): `--view 'front34={"s":200,"view":"trackside","at":205.5,"side":-3.2,"height":0.9,"fov":0.55}'`,
    side (at 200.3, side -5.5, h .85, fov .5), rear34 (at 195, side 2.8), lamp (at 203.2, side -1.2,
@@ -317,8 +340,8 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b
    asphalt (marks.js skips `surface === 'snow'`; the visual bank deviates from physics height by
    the ±0.18 m shoulder noise, so ruts need the visual height), wet SSR, static marks from earlier
    cars at hairpins. Older leftovers: old `roadside()` boulders/grass tufts, signs; stone-pine tufts
-   papery up close; snow on steep faces blotchy; snow-cone teeth at wall feet in `vista`; trees only
-   inside the 1344 m road area; shadow-map stair steps on the road edge (pre-existing).
+   papery up close; snow-cone teeth at wall feet in `vista` (likely the same roadLat cause as the
+   bank teeth); trees only inside the 1344 m road area.
    Look-dev with marks: `lookdev.py OUT --marks dry` (lays a fixed-step run's marks first);
    `node tools/qa-marks.mjs` lists where a line would lay them.
 5. Optional M2 polish: mist light shafts, crisper/warmer clouds, probe 256².
