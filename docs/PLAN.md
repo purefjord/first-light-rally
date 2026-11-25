@@ -135,7 +135,7 @@ screenshots from fixed stations in `docs/shots/<milestone>/`, STATUS.md updated,
 - Physically based lens flare from the low sun; depth of field in replay cameras; road-driven
   camera shake; replay director polish.
 
-### M8 — Sound (needs your ears)
+### M8 — Sound (needs your ears) *(M8a 2026-11-25: audio lab + waveguide engine worklet; awaiting the user's ear)*
 - Physically motivated engine: firing-order pulses through intake/exhaust resonators, turbo
   spool and blow-off, transmission whine, tyres on snow/slush/asphalt, wind, generated reverb
   responses for the gallery and valley.

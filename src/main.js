@@ -940,6 +940,7 @@ function initialize() {
       },
       clearFrameTimes: () => { frameIndex = 0; intervals.length = 0; },
       photo, photoFrames: () => photoFrames, marks: () => marks.stats(),
+      audio: () => ({ state: audio.context?.state ?? 'none', engine: Boolean(audio.engine), error: audio.engineError ?? null }),
       // Look-dev: lay a whole fixed-step run's tyre marks with the given driver.
       simulateMarks: driver => {
         const ghost = createCar(-5);

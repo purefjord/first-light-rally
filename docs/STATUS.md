@@ -81,6 +81,19 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b
   the remaining lever is making that shader cheaper for fxc (it inlines 2× fracture + 3× bump).
   `#ifdef`-stripping unused materials gave nothing (`mat` is already const in those variants).
   Docs rewritten for 2.0; tagged `v2.0-rc1`.
+- **2026-11-25 (later)** — User: "use the tools a world class professional would use … keep at
+  it". M8a: audio lab (`tools/audio-trace.mjs` → `tools/audio-lab.py`: OfflineAudioContext render
+  of the real graph stepped at 60 Hz with `suspend()`, EBU R128 loudness, 4× true peak, click
+  detector above 14 kHz, spectrogram + angle-domain order map; `tools/engine-bench.mjs` runs the
+  worklet DSP in Node). Baseline v1.5 engine: clean, but pure comb lines (periodic wave), no
+  fixed resonances, dead idle. New `src/engine-voice.js` AudioWorklet: per-cylinder blowdown +
+  displacement pulses with cycle variation and cylinder spread, 4 unequal waveguide runners →
+  junction → downpipe → turbine two-port → main pipe/absorptive silencer → open end (|R|→1 at
+  low ka), monopole radiation; intake airbox/runner resonance, ringing valve ticks; anti-lag
+  bangs after high-rpm lifts (`acoustics.antilag`). Falls back to the old voices without
+  AudioWorklet; loads from blob: or, on file://, a data: URL. Cost 1.8 % of one audio-thread
+  block. Loudness within ~1 dB of v1.5, octave balance matched. A/B WAVs sent to the user —
+  **awaiting their ear**.
 
 ## NEXT STEPS
 1. Start the server (from the project folder): `node tools/build.mjs; node tools/serve.mjs`
@@ -90,8 +103,9 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b
    then read `<out>/sheet.jpg`.
 3. **Ask for a verdict on the trees (commit `41c339a`) and the M5 road** — neither judged by the
    user yet. Fix anything they flag first.
-4. **Ask the user**: verdict on the look (trees, road, car, effects), and whether to start M8
-   sound (they judge by ear). Then tag v2.0. Optional: cheaper terrain shader for fxc (cold start
+4. **Ask the user**: verdict on the look (trees, road, car, effects), and on the M8a engine A/B
+   (they judge by ear; re-render clips with tools/audio-lab.py). M8 next: tyres on snow/slush/
+   asphalt as physical contact noise, wind, generated reverb for gallery and valley. Then tag v2.0. Optional: cheaper terrain shader for fxc (cold start
    5.1 s vs the 5 s budget). M7 leftovers: spindrift off
    ridges, volumetric headlight cones in mist/gallery. M6 leftovers: tyre sidewall lettering
    outside inspection, glass grime. Car views (also `aim`/`from` car-local, e.g.

@@ -11,6 +11,7 @@ Browser rally time-trial (WebGL 2 + Web Audio), single offline HTML. Claude is o
 ## Commands (Node, no installs; this project uses node, not bun)
 - Build: `node tools/build.mjs` · Serve: `node tools/serve.mjs` → http://127.0.0.1:4173/first-light-rally/
 - Tests: `node tools/qa-sim.mjs` · `node tools/qa-dynamics.mjs` · `node --test tools/test-runs.mjs tools/test-qa-gpu.mjs` · `node tools/qa-production.mjs`
+- Audio lab (M8): `node tools/audio-trace.mjs OUT.json dry` then `uv run --with playwright --with numpy --with scipy --with matplotlib --with pyloudnorm python tools/audio-lab.py OUT.json OUTDIR [--sweep] [--legacy] [--solo engine] [--view cockpit|trackside] [--start S --seconds N]`: renders the real Web Audio graph offline in Chrome → WAV + loudness/true-peak/click report + spectrogram and order map. `node tools/engine-bench.mjs` checks worklet cost/stability in Node. The user judges sound by ear; send loudness-matched A/B WAVs.
 - Screenshots (server must be running): `uv run --with playwright python tools/shots.py <outdir>` — uses installed Chrome (`--channel chrome`), real GPU via ANGLE D3D11. Add `?qa` URLs only via the tool.
 
 ## Layout

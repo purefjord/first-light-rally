@@ -151,6 +151,7 @@ export class VehicleAcoustics {
     this.loadSide = 0;
     this.lastLash = -1;
     this.lastPad = -1;
+    this.antilag = 0;
   }
 
   sample(car, camera, dt, time, { trackside = false, cockpit = false, cut = false } = {}) {
@@ -249,8 +250,9 @@ export class VehicleAcoustics {
           this.lastLift = time;
           events.push({ kind: 'lift', amount: storedPressure * bayLevel, pitch: bayDoppler });
           if (rpm > 3900 && storedPressure > .48) {
-            events.push({ kind: 'crack', amount: storedPressure * tailLevel * .20, pitch: tailDoppler });
+            events.push({ kind: 'crack', amount: storedPressure * tailLevel * .20, pitch: tailDoppler, antilag: true });
           }
+          if (rpm > 3600 && storedPressure > .4) this.antilag = clamp(storedPressure * 1.2);
         }
       }
       let bump = 0;
@@ -301,10 +303,16 @@ export class VehicleAcoustics {
         this.lastPad = time;
       }
     }
+    this.antilag *= Math.exp(-frame / (throttle > .35 || !continuous ? .06 : .75));
     if (loadSide || !continuous) this.loadSide = loadSide;
     this.previous = { x: car.x, z: car.z, ear, gear, brake, shift: car.shift, tires };
 
     return {
+      rpm: rpm + jitter * 120,
+      load: driven > 0 ? driven : -overrun,
+      boost: this.pressure,
+      antilag: this.antilag,
+      doppler: tailDoppler,
       crank: crank * tailDoppler,
       bayCrank: crank * bayDoppler,
       power: .024 + driven ** .74 * (.48 + .055 * revs),
@@ -334,6 +342,7 @@ export class VehicleAcoustics {
   }
 
   reset() {
+    this.antilag = 0;
     this.previous = null;
     this.liftReady = false;
   }

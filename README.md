@@ -84,7 +84,9 @@ physics model’s load and tire deflection.
   the fine material fields. `src/reflections.js` captures the moving car
   for the gallery meltwater. `src/audio.js` synthesizes the
   drivetrain, four tires, shifts and gallery acoustics using the measured
-  states in `src/acoustics.js`.
+  states in `src/acoustics.js`. `src/engine-voice.js` is the engine itself: an
+  AudioWorklet with firing pulses through waveguide exhaust runners, turbine,
+  silencer and an open tail, plus intake resonances and anti-lag on lift.
 - `src/run.js` handles sequential timing and the 60 Hz replay tape. The
   interpolation, replay cameras and recorded wheel effects run in the browser.
 - `src/presentation.js` holds the stage's pace notes and replay chapters.

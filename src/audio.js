@@ -1,4 +1,5 @@
 import { VehicleAcoustics } from './acoustics.js';
+import { engineWorkletSource } from './engine-voice.js';
 
 const clamp = (value, low = 0, high = 1) => Math.max(low, Math.min(high, value));
 
@@ -155,13 +156,17 @@ export class RallyAudio {
     this.muted = false;
     this.volume = 1;
     this.motion = new VehicleAcoustics();
+    this.physicalEngine = true;
+    this.ready = Promise.resolve(false);
   }
 
-  createGraph() {
+  // An OfflineAudioContext may be passed in (tools/audio-lab.py renders recorded runs).
+  createGraph(offline) {
     if (this.context) return true;
     const Context = globalThis.AudioContext || globalThis.webkitAudioContext;
-    if (!Context) return false;
-    const context = new Context({ latencyHint: 'interactive' });
+    if (!offline && !Context) return false;
+    const context = offline || new Context({ latencyHint: 'interactive' });
+    this.offline = Boolean(offline);
     const master = gain(context, context.destination, this.muted ? 0 : .86 * this.volume);
     const limiter = context.createDynamicsCompressor();
     limiter.threshold.value = -11;
@@ -183,11 +188,13 @@ export class RallyAudio {
     motor.connect(pipe);
     pipe.connect(filter(context, 'lowpass', 1480, pipeGain, .68));
     const gallery = makeGallery(context, motor, stage);
+    const exhaust = gain(context, motor, 1.8);
     const powerGain = gain(context, motor);
     const coastGain = gain(context, motor);
 
     const bayPan = pan(context, stage);
     const bayLevel = gain(context, bayPan);
+    const intake = gain(context, bayLevel, 1.6);
     const runnerGain = gain(context, bayLevel);
     const runner = filter(context, 'bandpass', 590, runnerGain, .86);
     const valveLevel = gain(context, bayLevel);
@@ -223,9 +230,46 @@ export class RallyAudio {
       context, master, limiter, stage, tailPan, tailLevel, shell, chest, motor, pipeGain, gallery,
       powerGain, coastGain, power, coast, bayPan, bayLevel, runnerGain, runner, induction, valves,
       valveLevel, turbine, blades, turboGain, gearGain, gearMesh, diffGain, differential,
-      noise, airGain, airFilter, air, absGain, windGain, windPan, wind, tires,
+      noise, airGain, airFilter, air, absGain, windGain, windPan, wind, tires, exhaust, intake,
     });
+    if (this.physicalEngine) this.ready = this.attachEngine(context);
     return true;
+  }
+
+  // Swap the periodic-wave engine for the waveguide worklet once its module loads.
+  // Without AudioWorklet support the periodic voices simply keep playing.
+  async attachEngine(context) {
+    if (!context.audioWorklet || typeof AudioWorkletNode === 'undefined') {
+      this.engineError = 'AudioWorklet unavailable';
+      return false;
+    }
+    try {
+      const source = engineWorkletSource();
+      const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+      try {
+        await context.audioWorklet.addModule(url);
+      } catch {
+        // A file:// page has an opaque origin, so its blob: URLs cannot load modules.
+        // The same generated source as a text URL can.
+        await context.audioWorklet.addModule('data:text/javascript;charset=utf-8,' + encodeURIComponent(source));
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+      const node = new AudioWorkletNode(context, 'rally-engine', { numberOfInputs: 0, outputChannelCount: [2] });
+      const split = context.createChannelSplitter(2);
+      node.connect(split);
+      split.connect(this.exhaust, 0);
+      split.connect(this.intake, 1);
+      for (const voice of [this.power, this.coast, this.induction, this.valves]) {
+        voice.stop();
+        voice.disconnect();
+      }
+      this.engine = node;
+      return true;
+    } catch (error) {
+      this.engineError = String(error);
+      return false;
+    }
   }
 
   unlock() {
@@ -266,7 +310,7 @@ export class RallyAudio {
   }
 
   update(car, camera, dt, options = {}) {
-    if (!this.context || this.context.state !== 'running') return;
+    if (!this.context || (this.context.state !== 'running' && !this.offline)) return;
     const now = this.context.currentTime;
     const set = (parameter, value, time = .045) => parameter?.setTargetAtTime(value, now, time);
     const active = car && options.enabled !== false;
@@ -278,6 +322,14 @@ export class RallyAudio {
 
     const mix = this.motion.sample(car, camera, dt, now, options);
     const { bay, tail, drive } = mix;
+    if (this.engine) {
+      const voice = this.engine.parameters;
+      set(voice.get('rpm'), mix.rpm, .017);
+      set(voice.get('load'), mix.load, .03);
+      set(voice.get('boost'), mix.boost, .05);
+      set(voice.get('antilag'), mix.antilag, .02);
+      set(voice.get('scale'), mix.doppler, .03);
+    }
     set(this.power.frequency, mix.crank, .017);
     set(this.coast.frequency, mix.crank, .017);
     set(this.powerGain.gain, mix.power, .018);
@@ -339,6 +391,7 @@ export class RallyAudio {
     }
 
     for (const event of mix.events) {
+      if (event.antilag && this.engine) continue;
       if (event.kind === 'lift') this.lift(now, event.amount, event.pitch);
       else this.transient(now + (event.delay ?? 0), event);
     }
