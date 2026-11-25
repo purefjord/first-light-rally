@@ -476,6 +476,7 @@ export class PostPipeline {
         final: make(finalPass, ['colorMap', 'bloomMap', 'exposureMap', 'texel', 'look', 'grade', 'flareMap', 'flare',
           'motionMap', 'aoMap', 'debugView', 'balance', 'probeMap']),
       };
+      for (const shader of Object.values(this.programs)) void shader.program;   // surface compile errors here
     } catch (error) {
       console.warn('HDR pipeline unavailable:', error.message);
       return;

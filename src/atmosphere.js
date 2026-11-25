@@ -338,6 +338,7 @@ export class Atmosphere {
         skyView: make(skyViewFragment, ['haze', 'transmittanceLut', 'multiScatterLut', 'view']),
         irradiance: make(irradianceFragment, ['haze', 'transmittanceLut', 'skyViewLut', 'view']),
       };
+      for (const shader of Object.values(this.programs)) void shader.program;
     } catch (error) {
       console.warn('Atmosphere unavailable:', error.message);
       return;

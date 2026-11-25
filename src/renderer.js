@@ -192,13 +192,15 @@ function shader(gl, type, source) {
   const result = gl.createShader(type);
   gl.shaderSource(result, source);
   gl.compileShader(result);
-  if (!gl.getShaderParameter(result, gl.COMPILE_STATUS)) {
-    throw new Error(gl.getShaderInfoLog(result));
-  }
   return result;
 }
 
+// Compile and link without asking for the result: any status query blocks until
+// the driver finishes. Programs are checked (and their uniforms looked up) on
+// first use, so everything created before the first frame compiles in parallel
+// (KHR_parallel_shader_compile lets ANGLE use its worker threads).
 function program(gl, vertexSource, fragmentSource, uniforms, feedback) {
+  gl.getExtension('KHR_parallel_shader_compile');
   const result = gl.createProgram();
   const vertex = shader(gl, gl.VERTEX_SHADER, vertexSource);
   const fragment = shader(gl, gl.FRAGMENT_SHADER, fragmentSource);
@@ -206,12 +208,19 @@ function program(gl, vertexSource, fragmentSource, uniforms, feedback) {
   gl.attachShader(result, fragment);
   if (feedback) gl.transformFeedbackVaryings(result, feedback, gl.INTERLEAVED_ATTRIBS);
   gl.linkProgram(result);
-  gl.deleteShader(vertex);
-  gl.deleteShader(fragment);
-  if (!gl.getProgramParameter(result, gl.LINK_STATUS)) {
-    throw new Error(gl.getProgramInfoLog(result));
-  }
-  return { program: result, uniforms: Object.fromEntries(uniforms.map(name => [name, gl.getUniformLocation(result, name)])) };
+  let resolved = null;
+  const resolve = () => {
+    if (resolved) return resolved;
+    if (!gl.getProgramParameter(result, gl.LINK_STATUS)) {
+      const log = gl.getShaderInfoLog(vertex) || gl.getShaderInfoLog(fragment) || gl.getProgramInfoLog(result);
+      throw new Error(log);
+    }
+    gl.deleteShader(vertex);
+    gl.deleteShader(fragment);
+    resolved = { program: result, uniforms: Object.fromEntries(uniforms.map(name => [name, gl.getUniformLocation(result, name)])) };
+    return resolved;
+  };
+  return { get program() { return resolve().program; }, get uniforms() { return resolve().uniforms; } };
 }
 
 const sunlightVertex = `#version 300 es
@@ -1565,6 +1574,7 @@ export class Renderer {
     this.compile = program;
     this.meshShader = program(gl, variant(meshVertex), variant(meshFragment), MESH_UNIFORMS);
     this.distantShader = program(gl, plain(meshVertex), plain(distantFragment), DISTANT_UNIFORMS);
+    if (hdr) this.prepareVariants();
     // The GPU heightfield needs float render targets (the HDR path) and
     // filterable float textures; environment.js bakes it and attaches it here.
     this.terrain = null;
@@ -1610,9 +1620,26 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE0 + SPRAY_UNIT);
     gl.bindTexture(gl.TEXTURE_2D, sprays);
     gl.activeTexture(gl.TEXTURE0);
+    this.prepareVariants();
+  }
+
+  // The foliage and terrain variants are the slowest shaders to compile (~0.5
+  // and ~2 s cold on D3D11). Linking them from the constructor lets the driver
+  // compile them alongside the main mesh shader instead of after the scenery.
+  prepareVariants() {
+    if (this.foliageShader) return;
+    const { gl } = this;
     const folded = this.variant(meshFragment).replace('#version 300 es', '#version 300 es\n#define FOLIAGE');
     this.foliageShader = program(gl, this.variant(meshVertex), folded, [...MESH_UNIFORMS, ...foliageUniforms]);
     this.foliageDepth = program(gl, foliageDepthVertex, foliageDepthFragment, ['mvp', 'model', ...foliageUniforms]);
+    const mapped = (source, defines = '#define TERRAIN_MAP') => source.replace('#version 300 es', '#version 300 es\n' + defines);
+    this.terrainShader = program(gl, this.variant(terrainVertex), mapped(this.variant(meshFragment)),
+      [...MESH_UNIFORMS, ...terrainUniforms]);
+    this.terrainDepth = program(gl, terrainDepthVertex, sunlightFragment, ['mvp', ...terrainUniforms]);
+    // The 128-pixel probe faces need neither close-up normals nor detail bumps.
+    this.terrainProbe = program(gl, this.plain(terrainVertex),
+      mapped(this.plain(distantFragment), '#define TERRAIN_MAP\n#define TERRAIN_COARSE'),
+      [...DISTANT_UNIFORMS, ...terrainUniforms]);
   }
 
   drawFoliageDepth(entries, mvp, alphaFrame) {
@@ -1630,15 +1657,7 @@ export class Renderer {
   }
 
   attachTerrain(terrain) {
-    const { gl } = this;
-    const mapped = (source, defines = '#define TERRAIN_MAP') => source.replace('#version 300 es', '#version 300 es\n' + defines);
-    this.terrainShader = program(gl, this.variant(terrainVertex), mapped(this.variant(meshFragment)),
-      [...MESH_UNIFORMS, ...terrainUniforms]);
-    this.terrainDepth = program(gl, terrainDepthVertex, sunlightFragment, ['mvp', ...terrainUniforms]);
-    // The 128-pixel probe faces need neither close-up normals nor detail bumps.
-    this.terrainProbe = program(gl, this.plain(terrainVertex),
-      mapped(this.plain(distantFragment), '#define TERRAIN_MAP\n#define TERRAIN_COARSE'),
-      [...DISTANT_UNIFORMS, ...terrainUniforms]);
+    this.prepareVariants();
     this.terrain = terrain;
   }
 

@@ -85,6 +85,7 @@ export class EnvironmentProbe {
     this.available = false;
     try {
       this.filter = program(gl, fullscreen, prefilter, ['source', 'forward', 'right', 'up', 'roughness', 'sourceSize']);
+      void this.filter.program;
     } catch (error) {
       console.warn('Environment probe unavailable:', error.message);
       return;

@@ -224,6 +224,7 @@ export class Clouds {
       this.march = program(gl, fullscreen, marchFragment, ['eye', 'sun', 'forward', 'right', 'up', 'field', 'frame',
         'wind', 'shapeControl', 'shapeNoise', 'detailNoise', 'transmittanceLut', 'multiScatterLut', 'skyViewLut',
         'irradianceLut', 'atmosphereControl']);
+      for (const shader of [this.shape, this.detail, this.march]) void shader.program;
     } catch (error) {
       console.warn('Volumetric clouds unavailable:', error.message);
       return;

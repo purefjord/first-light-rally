@@ -38,15 +38,21 @@ const padPressed = (pad, index) => Boolean(pad?.buttons[index]?.pressed);
 const clamp = (x, minimum, maximum) => Math.max(minimum, Math.min(maximum, x));
 
 function initialize() {
+  // Startup timeline (ms since navigation) for the QA API: where load time goes.
+  const clockNow = () => globalThis.performance?.now() ?? 0;
+  const boot = { script: clockNow() };
   const query = new URLSearchParams(location.search);
   const qa = query.has('qa');
   const preferences = readPreferences();
   const scaleOverride = query.has('scale') ? clamp(Number(query.get('scale')) || 1, .4, 1) : null;
   const renderer = new Renderer(ui.world, { scale: scaleOverride ?? QUALITY[preferences.quality] });
+  boot.renderer = clockNow();
   const scenery = buildEnvironment(renderer);
+  boot.environment = clockNow();
   const carShadow = new CarShadow(renderer, contact);
   const environment = scenery.drawables ?? scenery;
   const model = createModel(renderer);
+  boot.car = clockNow();
   const cameras = new Cameras(model);
   const inspection = new InspectionRig(model);
   const frameBudget = new FrameBudget();
@@ -737,6 +743,8 @@ function initialize() {
   }
 
   function paint(now) {
+    if (!boot.firstFrame) boot.firstFrame = clockNow();
+    else if (!boot.secondFrame) boot.secondFrame = clockNow();
     const elapsed = lastFrame ? (now - lastFrame) / 1000 : 0;
     lastFrame = now;
     if (qa && phase !== 'inspection' && elapsed > 0 && elapsed < 2) {
@@ -961,7 +969,7 @@ function initialize() {
             if (clearance < worst.clearance) worst = { clearance, s, offset };
           }
         }
-        return { bakeMilliseconds: terrain.bakeMilliseconds, timing: terrain.timing, worst };
+        return { bakeMilliseconds: terrain.bakeMilliseconds, timing: terrain.timing, worst, boot };
       },
       startCapture, stopCapture
     });
