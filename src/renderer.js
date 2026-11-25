@@ -2390,6 +2390,20 @@ export class Renderer {
     if (particles.length) this.drawParticles(particles, vpJittered, height / (2 * tanHalf));
     gl.depthMask(true);
     gl.disable(gl.BLEND);
+    // Headlight beams scattered by the mist, and faintly by the gallery's dust.
+    const pose = camera.vehicle;
+    if (post && pose && camera.beams !== false) {
+      const level = vehicleLampLevel(pose, fog);
+      const inGallery = smooth(GALLERY.start - 5, GALLERY.start + 10, pose.s ?? -1) * (1 - smooth(GALLERY.end - 5, GALLERY.end + 15, pose.s ?? -1));
+      const density = .045 * fog + .006 * inGallery;
+      if (level > .03 && density > .002) {
+        const sin = Math.sin(pose.heading), cos = Math.cos(pose.heading), pitch = pose.pitch ?? 0;
+        const scale = Math.cos(pitch), aimed = pitch - .022;
+        post.beams({ lens: [tanWide, tanHalf, near, far], eye, right, up, forward,
+          lamp: [pose.x + sin * 2.18 * scale, pose.y + .022 + Math.sin(pitch) * 2.18, pose.z + cos * 2.18 * scale, level],
+          axis: [sin * Math.cos(aimed), Math.sin(aimed), cos * Math.cos(aimed)], lampRight: [cos, 0, -sin], density });
+      }
+    }
     if (post) {
       // Trackside/replay lenses focus on the car; longer lenses blur more.
       post.focus = camera.focus ? { distance: camera.focus,

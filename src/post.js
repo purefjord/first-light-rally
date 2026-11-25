@@ -353,6 +353,68 @@ void main() {
 `;
 
 // AgX (Sobotka) via Wrensch's fitted polynomial, with an ASC CDL-style look.
+
+// Volumetric headlight beams: light from the car's low beams scattered towards the eye by the
+// mist (and a trace of dust in the gallery). Per pixel, 12 jittered samples along the view ray
+// up to the depth buffer (or the lamps' 58 m range); at each, the same paired-halogen beam
+// model the surfaces use (spread, sharp upper cutoff, range, inverse square), a
+// Henyey-Greenstein phase for droplet forward scattering, and Beer-Lambert transmittance.
+// Added to the HDR scene before TAA, which resolves the sampling noise.
+const beams = `${common}
+uniform sampler2D depthMap;
+uniform vec4 lens;        // tanHalf * aspect, tanHalf, near, far
+uniform vec3 eye;
+uniform vec3 camRight;
+uniform vec3 camUp;
+uniform vec3 camForward;
+uniform vec4 headLamp;    // position, strength
+uniform vec3 lampAxis;
+uniform vec3 lampRight;
+uniform float density;    // scattering coefficient per metre
+uniform float frame;
+float viewDepth(float d) {
+  float z = d * 2.0 - 1.0;
+  return 2.0 * lens.z * lens.w / ((lens.w + lens.z) - z * (lens.w - lens.z));
+}
+float beam(vec3 p) {
+  vec3 r = p - headLamp.xyz;
+  float along = dot(r, lampAxis);
+  if (along < 0.3 || along > 58.0) return 0.0;
+  float lane = dot(r, lampRight);
+  float vertical = r.y - lampAxis.y * along;
+  float spread = 0.24 + along * 0.128;
+  float x = abs(abs(lane) - 0.63) / spread;
+  float edge = 1.0 - smoothstep(0.48, 1.85, x);
+  float cutoff = 1.0 - smoothstep(0.005 * along, 0.024 * along + 0.06, vertical);
+  float floor = smoothstep(-0.56 - 0.18 * along, -0.26 - 0.057 * along, vertical);
+  float range = 1.0 - smoothstep(39.0, 58.0, along);
+  return headLamp.w * 315.0 * edge * cutoff * floor * range / (4.6 + dot(r, r));
+}
+void main() {
+  vec2 ndc = uv * 2.0 - 1.0;
+  vec3 ray = normalize(camForward + camRight * ndc.x * lens.x + camUp * ndc.y * lens.y);
+  float raw = texture(depthMap, uv).r;
+  float metres = raw >= 1.0 ? 60.0 : viewDepth(raw) / max(0.05, dot(ray, camForward));
+  float end = min(metres, 60.0);
+  const int STEPS = 12;
+  float dt = end / float(STEPS);
+  float jitter = fract(ign(gl_FragCoord.xy) + frame * 0.618034);
+  float light = 0.0;
+  for (int i = 0; i < STEPS; i++) {
+    float t = (float(i) + jitter) * dt;
+    vec3 p = eye + ray * t;
+    float b = beam(p);
+    if (b <= 0.0) continue;
+    vec3 toLamp = normalize(headLamp.xyz - p);
+    float c = dot(-ray, toLamp);
+    const float g = 0.55;
+    float phase = (1.0 - g * g) / (4.0 * 3.14159265 * pow(1.0 + g * g - 2.0 * g * c, 1.5));
+    light += b * phase * exp(-density * (t + length(p - headLamp.xyz))) * dt;
+  }
+  result = vec4(vec3(1.0, 0.82, 0.58) * light * density, 1.0);
+}
+`;
+
 const finalPass = `${common}
 uniform sampler2D colorMap;
 uniform sampler2D bloomMap;
@@ -473,6 +535,8 @@ export class PostPipeline {
         adapt: make(adapt, ['meterMap', 'previous', 'control']),
         bloomDown: make(bloomDown, ['source', 'texel', 'first']),
         bloomUp: make(bloomUp, ['source', 'texel', 'spread']),
+        beams: make(beams, ['depthMap', 'lens', 'eye', 'camRight', 'camUp', 'camForward', 'headLamp', 'lampAxis',
+          'lampRight', 'density', 'frame']),
         final: make(finalPass, ['colorMap', 'bloomMap', 'exposureMap', 'texel', 'look', 'grade', 'flareMap', 'flare',
           'motionMap', 'aoMap', 'debugView', 'balance', 'probeMap']),
       };
@@ -553,7 +617,13 @@ export class PostPipeline {
       this.available = false;
       return;
     }
-    this.scene = { buffer: scene, color, motion, depth };
+    // Colour only: passes that add light to the scene while reading its depth (beams).
+    const colorOnly = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, colorOnly);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, color, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.owned.push({ buffer: colorOnly });
+    this.scene = { buffer: scene, color, motion, depth, colorOnly };
     this.aoRaw = this.target(width, height, gl.RG16F, gl.RG, gl.HALF_FLOAT, gl.NEAREST);
     this.ao = this.target(width, height, gl.R8, gl.RED, gl.UNSIGNED_BYTE, gl.LINEAR);
     this.history = [hdr(width, height), hdr(width, height)];
@@ -607,6 +677,35 @@ export class PostPipeline {
     setup(shader.uniforms);
     gl.bindVertexArray(this.vao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  // Headlight beams in mist: added to the scene colour (before TAA) while reading its depth.
+  beams({ lens, eye, right, up, forward, lamp, axis, lampRight, density }) {
+    const { gl } = this;
+    const shader = this.programs.beams, u = shader.uniforms;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.scene.colorOnly);
+    gl.viewport(0, 0, this.width, this.height);
+    gl.disable(gl.DEPTH_TEST);
+    gl.depthMask(false);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    gl.useProgram(shader.program);
+    gl.uniform1i(u.depthMap, this.bind('depth', UNIT + 3, this.scene.depth));
+    gl.uniform4fv(u.lens, lens);
+    gl.uniform3fv(u.eye, eye);
+    gl.uniform3fv(u.camRight, right);
+    gl.uniform3fv(u.camUp, up);
+    gl.uniform3fv(u.camForward, forward);
+    gl.uniform4fv(u.headLamp, lamp);
+    gl.uniform3fv(u.lampAxis, axis);
+    gl.uniform3fv(u.lampRight, lampRight);
+    gl.uniform1f(u.density, density);
+    gl.uniform1f(u.frame, this.frame % 64);
+    gl.bindVertexArray(this.vao);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.disable(gl.BLEND);
+    gl.enable(gl.DEPTH_TEST);
   }
 
   // Ambient occlusion from the prepass depth; result bound to unit 4 for the lit pass.
