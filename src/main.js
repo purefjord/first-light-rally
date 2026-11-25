@@ -849,7 +849,7 @@ function initialize() {
   // Every comparison between builds uses exactly the same frame.
   let photoShot = null;
   let photoFrames = 0;
-  function photo({ s = 0, offset = 0, view = 'chase', eye, target, fov, settle = 1.5, at, height, side } = {}) {
+  function photo({ s = 0, offset = 0, view = 'chase', eye, target, fov, settle = 1.5, at, height, side, aim, from } = {}) {
     resetCar(car, s, offset);
     const hold = { steer: 0, throttle: 0, brake: 1, handbrake: 1, keyboard: true };
     for (let step = 0; step < Math.round(settle / STEP); step++) stepCar(car, hold, STEP);
@@ -857,20 +857,24 @@ function initialize() {
     displayed = previous;
     spray.clear();
     cameras.reset();
-    photoShot = { view, eye, target, fov, at, height, side };
+    photoShot = { view, eye, target, fov, at, height, side, aim, from };
     photoFrames = 0;
     enter('photo');
     return copyPose(car);
   }
   function photoScene(pose) {
-    const { view, eye, target, fov, at, height, side } = photoShot;
+    const { view, eye, target, fov, at, height, side, aim, from } = photoShot;
+    // aim/from: car-local [right, up, forward] points for close-up look-dev.
+    const local = p => p && [pose.x + p[0] * Math.cos(pose.heading) + p[2] * Math.sin(pose.heading),
+      pose.y + p[1], pose.z - p[0] * Math.sin(pose.heading) + p[2] * Math.cos(pose.heading)];
     let shot;
     if (view === 'cockpit') shot = cameras.cockpit(pose);
     else if (view === 'hero') shot = cameras.hero(pose, 0);
     else if (view === 'finish') shot = cameras.finish(pose);
     else if (view === 'trackside') shot = cameras.trackside(pose, at ?? pose.s + 25, side ?? 6, height ?? 1.1, 'TRACKSIDE', fov ?? .72);
     else shot = cameras.chase(pose);
-    shot = { ...shot, ...(eye ? { eye } : {}), ...(target ? { target } : {}), ...(fov ? { fov } : {}) };
+    shot = { ...shot, ...(eye ? { eye } : {}), ...(target ? { target } : {}), ...(from ? { eye: local(from) } : {}),
+      ...(aim ? { target: local(aim) } : {}), ...(fov ? { fov } : {}) };
     shot.fog = smoothStep(1770, 2130, pose.s) * (1 - smoothStep(2380, 2550, pose.s));
     shot.fogCeiling = 100;
     shot.waterPlane = shot.cockpit ? undefined : wetMirrorPlane(pose);

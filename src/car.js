@@ -172,17 +172,21 @@ function doorGraphics(mesh, side, detailed) {
     const trim = index === 0 || index === border.length - 1 ? 0.044 : 0;
     return Array.from({ length: 7 }, (_, col) => point(z, mix(.375 + trim, .739 - trim, col / 6), .005));
   }), "#e2cfab", MAT.DECAL, side < 0);
+  // Bold competition numerals as filled shapes: a squared-oval 0 and an open 4.
   for (const [index, digit] of [..."04"].entries()) {
-    for (const [x1, y1, x2, y2] of type[digit]) {
-      const place = (x, y) => [-0.066 + (-0.171 + 0.201 * index + 0.139 * x) * side,
-        0.682 - 0.225 * y];
-      const [a, b] = [place(x1, y1), place(x2, y2)];
-      const l = Math.hypot(a[0] - b[0], a[1] - b[1]) || 1;
-      const h = 0.0095;
-      const dx = (a[1] - b[1]) / l * h;
-      const dy = (b[0] - a[0]) / l * h;
-      ink([[a[0] + dx, a[1] + dy], [b[0] + dx, b[1] + dy],
-        [b[0] - dx, b[1] - dy], [a[0] - dx, a[1] - dy]], "#2e2d2c", 0.010);
+    const place = ([x, y]) => [-0.066 + (-0.171 + 0.201 * index + 0.139 * x) * side, 0.682 - 0.225 * y];
+    const fill = quad => ink((side > 0 ? quad : [...quad].reverse()).map(place), "#2b2a28", 0.010);
+    if (digit === "0") {
+      const ring = (k, inset) => {
+        const a = k / 32 * TAU, c = Math.cos(a), s = Math.sin(a);
+        const e = v => Math.sign(v) * Math.abs(v) ** .62;
+        return [.5 + e(c) * (.5 - inset), .5 + e(s) * (.5 - inset * .62)];
+      };
+      for (let k = 0; k < 32; k++) fill([ring(k, 0), ring(k + 1, 0), ring(k + 1, .25), ring(k, .25)]);
+    } else {
+      fill([[.60, 0], [.86, 0], [.86, 1], [.60, 1]]);
+      fill([[0, .22], [1, .22], [1, .38], [0, .38]]);
+      fill([[0, .38], [.28, .38], [.80, 1], [.52, 1]]);
     }
   }
   for (const z of [-1.63, -1.51, -1.39]) {
@@ -508,14 +512,14 @@ function fascia(mesh, glass, detailed) {
       if (detailed) headlight(mesh, lenses, x + side * offset, width, side);
       else molding(mesh, x + side * offset, .022, 2.146, width, .108, .017, .029, "#c1c3aa", MAT.LENS);
     }
-    if (detailed) glass.push(lenses.build());
     molding(mesh, x + side * .075, -.086, 2.123, .222, .049, .013, .022, "#45352a", MAT.LEATHER);
     molding(mesh, x + side * .075, -.086, 2.143, .193, .034, .010, .007, "#d8ad6b", MAT.LENS);
     const fog = x - side * .062;
     tube(mesh, [fog, -.218, 2.185], [fog, -.218, 2.225], .073, "#2b2c2b", MAT.RUBBER, 24, .064);
-    disk(mesh, fog, -.218, 2.228, .052, .065, alloy, MAT.METAL, 1);
-    disk(mesh, fog, -.218, 2.229, .043, .055, "#928b71", MAT.LENS, 1);
-    disk(mesh, fog, -.218, 2.230, 0, .043, "#c3b790", MAT.LENS, 1);
+    disk(mesh, fog, -.218, 2.228, .050, .065, "#c9c8c0", MAT.MIRROR, 1);
+    if (detailed) fogLamp(mesh, lenses, fog, -.218, 2.229, .050);
+    else disk(mesh, fog, -.218, 2.230, 0, .050, "#b49a55", MAT.LENS, 1);
+    if (detailed) glass.push(lenses.build());
   }
 
   const quarter = [[-0.868, -1.98], [-0.839, -2.042], [-0.743, -2.117], [-.58, -2.133],
@@ -543,6 +547,40 @@ function fascia(mesh, glass, detailed) {
         [t + .002, .054, -2.179], [t, .055, -2.179], "#823b30", MAT.LENS, [0, 0, -1]);
     }
     molding(mesh, x * 1.16, -.222, -2.181, .111, .028, .010, .012, "#ab4f31", MAT.LENS, -1);
+  }
+}
+
+// Period auxiliary lamp: a silvered paraboloid and bulb shield behind a domed,
+// fluted selective-yellow cover.
+function fogLamp(mesh, lenses, x, y, plane, radius) {
+  const rings = 5, segments = 28;
+  const at = (a, r, z) => [x + Math.cos(a) * r * radius, y + Math.sin(a) * r * radius, z];
+  const bowl = Array.from({ length: rings }, (_, ring) => {
+    const r = .16 + .84 * ring / (rings - 1);
+    return Array.from({ length: segments + 1 }, (_, i) => at(i * TAU / segments, r, plane - .030 + .026 * r * r));
+  });
+  const normal = ([px, py]) => unit([-.052 * (px - x) / radius / radius, -.052 * (py - y) / radius / radius, 1]);
+  for (let j = 0; j < segments; j++) for (let r = 0; r < rings - 1; r++) {
+    const corners = [bowl[r][j], bowl[r + 1][j], bowl[r + 1][j + 1], bowl[r][j + 1]];
+    mesh.quad(...corners, "#d4d3ca", MAT.MIRROR, corners.map(normal));
+  }
+  disk(mesh, x, y, plane - .026, 0, radius * .16, "#3a3b38", MAT.METAL, 1, 16);
+  tube(mesh, [x, y, plane - .026], [x, y, plane - .012], radius * .13, "#f3e6b8", MAT.LENS, 10, radius * .09);
+  tube(mesh, [x, y, plane - .013], [x, y, plane - .010], radius * .2, "#bdbcb2", MAT.MIRROR, 10);
+  const dome = (a, r) => at(a, r, plane + .002 + .006 * (1 - r * r));
+  smoothGrid(lenses, Array.from({ length: 5 }, (_, j) => Array.from({ length: segments + 1 }, (_, i) =>
+    dome(i * TAU / segments, 1 - j / 4))), [.96, .80, .30, .16], MAT.GLASS, true);
+  // Vertical flutes: thin raised ribs across the cover catch the light.
+  for (let i = -6; i <= 6; i++) {
+    const u = i / 7;
+    const span = Math.sqrt(1 - u * u) * .96;
+    const rows = Array.from({ length: 5 }, (_, k) => {
+      const v = -span + 2 * span * k / 4;
+      const r = Math.hypot(u, v), a = Math.atan2(v, u);
+      const p = dome(a, r);
+      return [add(p, [-.0016, 0, .0004]), add(p, [.0016, 0, .0004])];
+    });
+    smoothGrid(mesh, rows, "#c9a650", MAT.LENS, true);
   }
 }
 
@@ -724,6 +762,12 @@ function wheel(mesh, moving = false, detailed = true) {
   wheelFace(mesh, 0.119, 0.0, 0.073, ivory, MAT.PAINT, sections);
   wheelFace(mesh, 0.120, 0.0, 0.031, "#a5a193", MAT.METAL, 20);
   wheelFace(mesh, 0.124, 0.0, 0.020, "#8d352c", MAT.LENS, 20);
+  if (detailed && !moving) for (let i = 0; i < 24; i++) for (let j = 0; j < 3; j++) {
+    const r = .145 + .019 * j, t = i * TAU / 24 + .045 * j;
+    const p = [.0615, r * Math.cos(t), r * Math.sin(t)];
+    const hole = k => [p[0], p[1] + Math.cos(k * TAU / 8) * .0036, p[2] + Math.sin(k * TAU / 8) * .0036];
+    for (let k = 0; k < 8; k++) mesh.triangle(p, hole(k), hole(k + 1), "#1d1f1e", MAT.DECAL, [1, 0, 0]);
+  }
   if (moving && !detailed) wheelFace(mesh, .104, .073, .220, "#989285", MAT.PAINT, sections);
   if (!moving) for (let i = 0; i < 6; i++) {
     const a = i * spokeRepeat + .14;
@@ -810,14 +854,29 @@ function runningLights(mesh) {
 }
 
 function caliper(mesh) {
-  const shell = [[.137, -.089], [.174, -.076], [.201, -.053], [.205, .003],
-    [.186, .045], [.147, .055], [.120, .037], [.121, -.062]];
-  for (let i = 0; i < shell.length; i++) {
-    const [y, z] = shell[i];
-    const [nextY, nextZ] = shell[(i + 1) % shell.length];
-    mesh.quad([.043, y, z], [.043, nextY, nextZ], [.088, nextY, nextZ], [.088, y, z],
-      "#79513c", MAT.METAL);
-    mesh.triangle([.088, .162, -.017], [.088, y, z], [.088, nextY, nextZ], "#ae694c", MAT.METAL, [1, 0, 0]);
+  // Cast twin-piston caliper bridging the rotor edge: a rounded section swept
+  // along an arc, its ends pinched closed, with a bridge bolt on the face.
+  const sweep = (cx, cr, hx, hr, from, to, color, material) => {
+    const section = Array.from({ length: 21 }, (_, i) => {
+      const a = i / 20 * TAU, c = Math.cos(a), s = Math.sin(a);
+      return [Math.sign(c) * Math.abs(c) ** .4, Math.sign(s) * Math.abs(s) ** .4];
+    });
+    smoothGrid(mesh, Array.from({ length: 13 }, (_, j) => {
+      const t = j / 12 * 2 - 1;
+      const end = Math.sqrt(Math.max(0, 1 - t ** 6));
+      const theta = mix(from, to, (t + 1) / 2);
+      return section.map(([u, v]) => {
+        const r = cr + v * hr * mix(.35, 1, end);
+        return [cx + u * hx * mix(.35, 1, end), r * Math.cos(theta), r * Math.sin(theta)];
+      });
+    }), color, material, true);
+  };
+  sweep(.067, .163, .025, .039, -.52, .30, "#b8913f", MAT.PAINT);
+  // Pad backing plates show as darker slivers either side of the rotor.
+  sweep(.067, .178, .016, .022, -.58, .36, "#3a3631", MAT.METAL);
+  for (const theta of [-.40, .18]) {
+    const p = [.092, .150 * Math.cos(theta), .150 * Math.sin(theta)];
+    tube(mesh, p, add(p, [.005, 0, 0]), .0085, "#5d5850", MAT.METAL, 6, .0075);
   }
 }
 

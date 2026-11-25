@@ -880,6 +880,18 @@ float carGrimeMask(out vec3 albedo) {
   // Rotated off the axes: value noise on an aligned lattice reads as squares.
   vec3 q = mat3(0.80, 0.36, -0.48, -0.48, 0.80, -0.36, 0.36, 0.48, 0.80) * (attached ? local * 1.7 : p);
   float amount = carFrame.w;
+  if (attached && length(local) < 0.36 && mat != 18) {
+    // Rims, rotors and calipers: brake dust and dried road film, carried by the
+    // (rotating) part itself, heaviest in the barrel and towards the hub face.
+    float r = length(local.yz);
+    vec2 at = mat2(0.8, -0.6, 0.6, 0.8) * local.yz;
+    float n = noise21(at * 34.0 + local.x * 9.0) * 0.6 + noise21(at * 97.0) * 0.4;
+    n = mix(0.5, n, detailVisibility(at * 97.0));
+    float dust = 0.38 + 0.4 * smoothstep(0.15, 0.225, r) + 0.3 * (1.0 - smoothstep(0.07, 0.112, local.x));
+    float cover = clamp((dust * mix(0.75, 1.1, amount) + (n - 0.5) * 0.6) * 0.9, 0.0, 0.9);
+    albedo = mix(vec3(0.05, 0.042, 0.035), vec3(0.17, 0.16, 0.15), smoothstep(0.6, 0.85, n));
+    return cover;
+  }
   float wobble = noise21(q.zy * vec2(2.3, 4.1) + q.x) - 0.5;
   float low = 1.0 - smoothstep(0.08, 0.28 + 0.24 * amount, h + wobble * 0.14);
   float fan = 0.0;
