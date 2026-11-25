@@ -355,9 +355,13 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b
 2. Baseline frames before touching anything:
    `uv run --with playwright --with pillow python tools/lookdev.py <scratchpad>/look-before`
    then read `<out>/sheet.jpg`.
-3. **Ask for a verdict on the trees (commit `41c339a`) and the M5 road** — neither judged by the
+3. **NEXT TASK: M11 body proportions (docs/PLAN.md M11).** User: the car "looks a bit like a toy
+   car in its shape and silhouette"; approved fixing it. Start with M11a: a side-by-side
+   proportion study (beltline up ~12-15 cm, glasshouse ~1/3 of the height) for the user to judge
+   before the cabin refit.
+4. **Ask for a verdict on the trees (commit `41c339a`) and the M5 road** — neither judged by the
    user yet. Fix anything they flag first.
-4. **v2.0 is tagged.** The user still owes an ear verdict on the engine listening pack (rendered
+5. **v2.0 is tagged.** The user still owes an ear verdict on the engine listening pack (rendered
    with `audio-trace.mjs --flat` + audio-lab, sent 2026-11-25); treat as good until then.
    Post-2.0 extras are done (snow sound, ruts, roost, spindrift, beams, glass grime, steep-face
    snow, crew seams/visor; see the session log). **Cold start is 4.95-4.99 s against a 5 s budget**:
@@ -374,8 +378,8 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b
    inside the 1344 m road area.
    Look-dev with marks: `lookdev.py OUT --marks dry` (lays a fixed-step run's marks first);
    `node tools/qa-marks.mjs` lists where a line would lay them.
-5. Optional M2 polish: mist light shafts, crisper/warmer clouds, probe 256².
-6. Every milestone: tests (commands below), lookdev before/after → `docs/shots/<m>/`, update this
+6. Optional polish: mist light shafts; clouds are still soft at a distance (half-res march).
+7. Every milestone: tests (commands below), lookdev before/after → `docs/shots/<m>/`, update this
    file, commit.
 
 Tests: `node tools/build.mjs; node tools/qa-sim.mjs; node tools/qa-dynamics.mjs;

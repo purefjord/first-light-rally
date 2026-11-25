@@ -237,6 +237,43 @@ marks are used.
 
 One commit per phase.
 
+### M11 — Body proportions: from toy to car *(next; approved 2026-11-25)*
+User: "It looks a bit like a toy car in its shape and silhouette." Diagnosis (side/front/3-4
+renders + the body tables in `car-surface.js` / `car.js`):
+1. **Shallow body side, tall glasshouse (main cause).** Beltline (side-glass sill, ~deck height
+   0.28-0.31 above the wheel-centre datum) is ~0.64 m above ground; roof ~1.2 m. The glasshouse
+   is ~50% of the height (period coupés ~33-38%), and the arch crown (0.161 / 0.140 above the
+   axle) is only ~12-14 cm under the beltline (real ~25-30 cm+). Wheels read oversized against a
+   thin body with a bubble cabin: the die-cast look.
+2. **Everything rounded.** Shoulder roll-over radius ~10 cm (`sidePoint` fraction 0.28,
+   `shoulder = deck - 0.104`), plan view tapering hard at the ends (half-width 0.935 -> 0.754),
+   crowned bonnet/deck (+0.028). 80s design is flat planes and crisp folds.
+3. **No flared arches.** Arches are cut-outs in one flat slab; no blistered Group B flares with a
+   lip.
+4. **Wheels.** Light-grey six-spoke with flat faces; drawn ~18 in with ~400 mm discs vs the R16
+   label (see `docs/research/car-realism-2026-11-25.md`).
+5. Smaller: long rounded pointed nose vs tall blunt tail; uniform saturated paint; the wing reads
+   as a plank on stilts.
+
+Phases (visual only: physics, run times and the regression gate are untouched):
+- **M11a proportion study first:** a side-by-side silhouette of the current and proposed body
+  (beltline up ~12-15 cm, roof slightly lower, glasshouse to ~1/3 of the height) for the user to
+  judge by eye before anything else moves.
+- **M11b re-proportion:** `bodyStations` deck/shoulder heights, glazing and roof points
+  (`glazing()` hard-codes the pane corners, sill quads and pillar tubes), fascia/tail, then the
+  coupled cabin refit: scuttle and dashboard height, crew eye line and `HEAD_PIVOT`, cockpit
+  camera, interior mirror sight line, cage nodes vs the new shell (`node tools/test-kit.mjs
+  --report`), wipers, livery/sticker positions, exterior kit (roof scoop, filler, Dzus).
+- **M11c crisp surfaces:** shoulder crease radius ~1-2 cm, squarer plan-view corners, flatter
+  bonnet and deck.
+- **M11d flared arches:** blistered front and rear flares with a lip.
+- **M11e period wheels:** true R16 (bead radius 0.203 m, ~129 mm sidewall, same outer diameter /
+  `WHEEL_RADIUS`), 280-300 mm discs, darker deeper-dished design; caliper moves with the disc.
+
+Done when: the user no longer reads it as a toy; the fit test passes; the kit stations and
+cockpit views still work; gates green (times bit-identical, `node --test`, qa-production,
+`dist/` within budget, cold start not regressed, GPU within +0.3 ms). One commit per phase.
+
 ## Arbiters / definition of done
 
 | Guard | Tool | Rule |
