@@ -1,6 +1,6 @@
 import { MAT, modelMatrix, multiplyMatrices, vehicleLampLevel } from "./renderer.js";
 import { CarGeometry } from "./car-geometry.js";
-import { bodyStations, profile, sidePoint, softenContact, topPoint } from "./car-surface.js";
+import { backlight, BELT_LIFT, bodyStations, pillars, profile, screen, sideGlass, sidePoint, softenContact, topPoint } from "./car-surface.js";
 import { UNLOADED_RADIUS } from "./physics.js";
 import { armMesh, wheelHands, wheelWrist, cabin, cage, CREW_X, elbowMesh, FOREARM, UPPER_ARM, dashKit, GEAR_PIVOT, gearGate, gearLever, HANDBRAKE_PIVOT, handbrakeLever, HEAD_PIVOT, helmet, interiorMirror, TRIP, tripPoint, TUB, tub, wipers } from "./rally-kit.js";
 
@@ -28,6 +28,7 @@ const cross = (a, b) => [
   a[0] * b[1] - a[1] * b[0],
 ];
 const unit = a => scale(a, 1 / (Math.hypot(...a) || 1));
+const lerp3 = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
 
 // Grids describe authored control points. The GPU joins them, triangulates
 // each cell and computes the smooth normals used in paint and glass.
@@ -240,8 +241,9 @@ function exterior(mesh, glass, detailed, driver = true) {
       const arch = bodySamples(axle - radius + .00001, axle + radius - .00001, detailed);
       smoothGrid(mesh, arch.map(z => {
         const p = sidePoint(z, side, 1);
-        return [add(p, [side * 0.004, 0.026, 0]), add(p, [side * 0.011, 0.013, 0]),
-          add(p, [side * 0.006, 0.001, 0]), add(p, [-side * 0.027, -0.006, 0])];
+        // A rolled flare lip standing proud of the blister.
+        return [add(p, [-side * 0.002, 0.040, 0]), add(p, [side * 0.012, 0.024, 0]), add(p, [side * 0.019, 0.010, 0]),
+          add(p, [side * 0.013, 0.000, 0]), add(p, [-side * 0.027, -0.006, 0])];
       }), flarePaint, MAT.PAINT, side < 0);
       smoothGrid(mesh, arch.map(z => {
         const p = sidePoint(z, side, 1);
@@ -309,8 +311,6 @@ function exterior(mesh, glass, detailed, driver = true) {
   chassisDetails(mesh, detailed);
 }
 
-const screen = [[-0.752, 0.317, 0.854], [0.752, 0.317, 0.854], [0.588, 0.787, 0.196], [-0.588, 0.787, 0.196]];
-const backlight = [[0.729, 0.29, -1.535], [-0.729, 0.29, -1.535], [-0.566, 0.744, -0.646], [0.566, 0.744, -0.646]];
 
 function glazing(mesh, glass, detailed) {
   const quarters = [];
@@ -351,15 +351,44 @@ function glazing(mesh, glass, detailed) {
   }
   for (const side of [-1, 1]) {
     const p = (x, y, z) => [side * x, y, z];
-    const front = [p(0.754, 0.307, 0.852), p(0.588, 0.824, 0.191), p(0.569, 0.798, -0.529), p(0.779, 0.288, -0.697)];
-    const rear = [p(0.78, 0.288, -0.708), p(0.569, 0.797, -0.541), p(0.567, 0.770, -0.675), p(0.797, 0.278, -1.442)];
+    const q = ([x, y, z]) => p(x, y, z);
+    const front = sideGlass.front.map(q);
+    const rear = sideGlass.rear.map(q);
     pane(mesh, glass, side > 0 ? front.reverse() : front, [0.24, 0.31, 0.29, 0.49], 0.925, 0.015, detailed);
     quarters.push([pane(mesh, glass, side > 0 ? rear.reverse() : rear, [0.20, 0.29, 0.27, 0.59], 0.902, 0.011, detailed), side]);
-    const sill = [p(0.752, 0.317, 0.854), p(0.796, 0.296, -1.447), p(0.817, 0.269, -1.467), p(0.804, 0.291, 0.816)];
-    mesh.quad(...(side > 0 ? sill.reverse() : sill), brightPaint, MAT.PAINT);
-    tube(mesh, p(0.748, 0.325, 0.844), p(0.589, 0.796, 0.197), 0.019, paint, MAT.PAINT, 10);
-    tube(mesh, p(0.778, 0.290, -0.701), p(0.570, 0.798, -0.534), 0.018, trim, MAT.LEATHER, 8);
-    tube(mesh, p(0.790, 0.290, -1.446), p(0.565, 0.767, -0.675), 0.021, paint, MAT.PAINT, 10);
+    // Window sill: from the glass base out to the deck edge, following the deck along z.
+    const base = [sideGlass.front[0], sideGlass.front[3], sideGlass.sail[2]];
+    const glassBase = z => {
+      const [a, b] = z > base[1][2] ? [base[1], base[0]] : [base[2], base[1]];
+      const t = clamp((z - a[2]) / (b[2] - a[2]), 0, 1);
+      return a.map((v, i) => mix(v, b[i], t));
+    };
+    const sillStops = bodySamples(base[2][2], base[0][2], detailed);
+    smoothGrid(mesh, sillStops.map(z => {
+      const [x, y] = glassBase(z);
+      return [p(x - .004, y - .012, z), sidePoint(z, side, 0, .0015)];
+    }), brightPaint, MAT.PAINT, side < 0);
+    smoothGrid(mesh, sillStops.map(z => {
+      const [x, y] = glassBase(z);
+      return [p(x - .002, y + .006, z), p(x + .006, y - .006, z)];
+    }), "#151719", MAT.RUBBER, side < 0);
+    tube(mesh, q(pillars.a[0]), q(pillars.a[1]), 0.019, paint, MAT.PAINT, 10);
+    tube(mesh, q(pillars.b[0]), q(pillars.b[1]), 0.018, trim, MAT.LEATHER, 8);
+    // Satin-black B-pillar applique over the glass joint, and the painted C-pillar sail.
+    {
+      const [b0, b1] = pillars.b.map(q);
+      const n = unit(cross(sub(b1, b0), [0, 0, 1]));
+      const out = scale(n, Math.sign(n[0]) === side ? .006 : -.006);
+      const strip = [-.034, -.012, .012, .034];
+      smoothGrid(mesh, [0, .5, 1].map(t => strip.map(dz => add(add(lerp3(b0, b1, t), [0, 0, dz]),
+        scale(out, 1 - Math.abs(dz) * 8)))), "#16181a", MAT.PAINT, side > 0);
+      const [s0, s1, s2] = sideGlass.sail.map(q);
+      const sn = unit(cross(sub(s1, s0), sub(s2, s0)));
+      const lift = scale(sn, Math.sign(sn[0]) === side ? .004 : -.004);
+      smoothGrid(mesh, [0, .25, .5, .75, 1].map(t => [0, .5, 1].map(u =>
+        add(lerp3(lerp3(s0, s2, u), s1, t * .985), lift))), paint, MAT.PAINT, side > 0);
+    }
+    tube(mesh, q(pillars.c[0]), q(pillars.c[1]), 0.021, paint, MAT.PAINT, 10);
     tube(mesh, p(0.578, 0.794, 0.185), p(0.569, 0.763, -0.653), 0.008, "#4e302a", MAT.RUBBER, 8);
   }
   wipers(mesh, detailed ? "high" : "low");
@@ -395,10 +424,10 @@ function armPose(body, steer, side) {
 }
 
 function mirror(mesh, side) {
-  tube(mesh, [side * 0.754, 0.302, 0.554], [side * 0.931, 0.344, 0.594], 0.029, trim, MAT.RUBBER, 7, 0.023);
+  tube(mesh, [side * 0.734, 0.302 + BELT_LIFT, 0.554], [side * 0.911, 0.344 + BELT_LIFT, 0.594], 0.029, trim, MAT.RUBBER, 7, 0.023);
   const outline = [[-0.095, 0.028], [-0.076, 0.049], [0.062, 0.044], [0.101, 0.027],
     [0.102, -0.026], [0.073, -0.046], [-0.073, -0.049], [-0.097, -0.029]];
-  const point = ([x, y], size, z) => [side * (0.93 + x * size), 0.354 + y * size, z + x * 0.29];
+  const point = ([x, y], size, z) => [side * (0.91 + x * size), 0.354 + BELT_LIFT + y * size, z + x * 0.29];
   for (let i = 0; i < outline.length; i++) {
     const a = outline[i];
     const b = outline[(i + 1) % outline.length];
@@ -576,7 +605,9 @@ function fogLamp(mesh, lenses, x, y, plane, radius) {
 function chassisDetails(mesh, detailed) {
   // Period bolt-on wing, with a black trailing edge visible from chase view.
   // Cambered airfoil on swan-neck stands, closed by thin endplates.
-  const lead = [.367, -1.846], trail = [.408, -2.112];
+  // M11: the boot deck rose ~5.5 cm with the beltline; the wing rides on it.
+  const W = .056;
+  const lead = [.367 + W, -1.846], trail = [.408 + W, -2.112];
   const chord = [trail[0] - lead[0], trail[1] - lead[1]];
   const up = [-chord[1], chord[0]].map(v => v / Math.hypot(...chord));
   const foil = Array.from({ length: 25 }, (_, i) => {
@@ -591,7 +622,7 @@ function chassisDetails(mesh, detailed) {
   for (const side of [-1, 1]) {
     // Endplate: a thin moulded plate with a raked leading edge.
     const outline = [[.33, -1.86], [.43, -1.83], [.47, -1.95], [.465, -2.13], [.395, -2.15], [.335, -2.04]];
-    const plate = x => outline.map(([y, z]) => [x, y, z]);
+    const plate = x => outline.map(([y, z]) => [x, y + W, z]);
     const inner = plate(side * .777), outer = plate(side * .789);
     for (let i = 0; i < outline.length; i++) {
       const j = (i + 1) % outline.length;
@@ -607,7 +638,7 @@ function chassisDetails(mesh, detailed) {
     // Stand: a flat alloy blade from the deck lid to the wing's underside.
     const x = side * .58;
     const stand = [[.238, -1.72], [.248, -1.80], [.372, -1.93], [.380, -1.99], [.372, -2.00], [.238, -1.84]];
-    const blade = dx => stand.map(([y, z]) => [x + dx, y, z]);
+    const blade = dx => stand.map(([y, z]) => [x + dx, y + W, z]);
     const l = blade(-.006), r = blade(.006);
     for (let i = 0; i < stand.length; i++) {
       const j = (i + 1) % stand.length;
@@ -620,7 +651,7 @@ function chassisDetails(mesh, detailed) {
     }
   }
   // Gurney strip along the trailing edge.
-  planeBox(mesh, 0, .418, -2.108, 1.552, .018, .004, graphite, MAT.RUBBER);
+  planeBox(mesh, 0, .418 + W, -2.108, 1.552, .018, .004, graphite, MAT.RUBBER);
   for (const x of [0.57, 0.682]) {
     tube(mesh, [x, -0.337, -1.77], [x, -0.337, -2.207], 0.046, "#77726b", MAT.METAL, 16, 0.043);
     disk(mesh, x, -0.337, -2.211, 0.032, 0.043, "#908b7b", MAT.METAL);
@@ -713,8 +744,12 @@ function wheelFace(mesh, x, inner, outer, color, material, steps = 30) {
   wheelRing(mesh, profile, color, material, steps);
 }
 
-const spokeProfile = [[.068, .121, .31], [.091, .115, .287], [.117, .106, .22],
-  [.156, .104, .164], [.204, .111, .141], [.227, .115, .135]];
+// M11e: true R16 rims (flange ~0.215 m) with the 215/60 sidewall, a 296 mm disc, and a dished
+// face: the spokes fall from the rim lip to a recessed hub instead of standing proud of it.
+const RIM = .885, DISC = .74;
+const wheelPaint = "#a7a397", wheelPaintLinear = [.38, .36, .32];
+const spokeProfile = [[.060, .088, .31], [.081, .091, .287], [.104, .096, .22],
+  [.138, .102, .164], [.181, .109, .141], [.201, .114, .135]];
 const spokeRepeat = TAU / 6;
 const wheelShutter = 1 / 92;
 const wheelExposures = [.14, .26, .38, .50, .62, .74, .88, spokeRepeat];
@@ -737,7 +772,7 @@ function spokeExposure(mesh, sweep) {
     const a = i * TAU / slices;
     const angle = a + center;
     return [[x, r * Math.cos(angle), r * Math.sin(angle)],
-      [.91, .85, .72, opacity(a, w)]];
+      [...wheelPaintLinear, opacity(a, w)]];
   }
   for (let j = 0; j < spokeProfile.length - 1; j++) {
     for (let i = 0; i < slices; i++) {
@@ -754,18 +789,18 @@ const tireTravel = Array.from({ length: 9 }, (_, i) => i * .008);
 function tire(mesh, detailed, travel) {
   const sections = detailed ? 48 : 24;
   const rimToTread = radius => radius + (UNLOADED_RADIUS - wheelRadius) *
-    clamp((radius - .239) / (wheelRadius - .239), 0, 1);
+    clamp((radius - .212) / (wheelRadius - .212), 0, 1);
   const profile = [
-    [-.103, .223], [-wheelHalfWidth, .248], [-.115, .280], [-.104, .307],
-    [-.081, .3225], [-.054, wheelRadius], [.053, wheelRadius], [.080, .3225],
-    [.104, .307], [.115, .280], [wheelHalfWidth, .247], [.101, .225],
+    [-.101, .197], [-wheelHalfWidth, .228], [-.117, .262], [-.107, .297],
+    [-.082, .3215], [-.054, wheelRadius], [.053, wheelRadius], [.081, .3215],
+    [.107, .297], [.117, .262], [wheelHalfWidth, .228], [.099, .199],
   ];
   const steps = detailed ? profile : [profile[0], profile[3], profile[5], profile[6], profile[8], profile[11]];
   wheelRing(mesh, steps.map(([x, r]) => [x, rimToTread(r)]), rubber, MAT.TIRE, sections, travel);
   if (!detailed) return;
   for (const profile of [
-    [[.112, .294], [.1156, .282], [.1153, .277]],
-    [[.116, .251], [.117, .245], [.111, .239]],
+    [[.1125, .286], [.1166, .271], [.1168, .265]],
+    [[.1172, .240], [.1168, .2325], [.111, .225]],
   ]) {
     wheelRing(mesh, profile.map(([x, r]) => [x, rimToTread(r)]), "#373537", MAT.TIRE, sections, travel);
   }
@@ -777,39 +812,40 @@ function tire(mesh, detailed, travel) {
 
 function wheel(mesh, moving = false, detailed = true) {
   const sections = detailed ? 48 : 24;
-  wheelFace(mesh, 0.046, 0.0, 0.219, "#373a38", MAT.METAL, sections);
-  wheelFace(mesh, 0.059, 0.131, 0.200, "#726d64", MAT.METAL, sections);
-  wheelFace(mesh, 0.061, 0.170, 0.196, "#8c877d", MAT.METAL, sections);
-  wheelFace(mesh, 0.071, 0.065, 0.125, "#494b49", MAT.METAL, sections);
-  wheelRing(mesh, [[0.062, 0.235], [0.083, 0.239], [0.099, 0.243],
-    [0.116, 0.237], [0.118, 0.229], [0.109, 0.217], [0.072, 0.203]], ivory, MAT.PAINT, sections);
-  wheelFace(mesh, 0.117, 0.230, 0.237, "#f0e0bc", MAT.METAL, sections);
-  wheelFace(mesh, 0.119, 0.0, 0.073, ivory, MAT.PAINT, sections);
-  wheelFace(mesh, 0.120, 0.0, 0.031, "#a5a193", MAT.METAL, 20);
-  wheelFace(mesh, 0.124, 0.0, 0.020, "#8d352c", MAT.LENS, 20);
+  wheelFace(mesh, 0.046, 0.0, 0.219 * RIM, "#2b2d2c", MAT.METAL, sections);
+  wheelFace(mesh, 0.059, 0.131 * DISC, 0.200 * DISC, "#726d64", MAT.METAL, sections);
+  wheelFace(mesh, 0.061, 0.170 * DISC, 0.196 * DISC, "#8c877d", MAT.METAL, sections);
+  wheelFace(mesh, 0.071, 0.050, 0.125 * DISC, "#494b49", MAT.METAL, sections);
+  // Barrel and rim lip: a deep inner barrel, then the flange the tyre bead sits on.
+  wheelRing(mesh, [[0.062, 0.208], [0.083, 0.211], [0.099, 0.214], [0.110, 0.216],
+    [0.118, 0.213], [0.119, 0.205], [0.110, 0.193], [0.072, 0.180]], wheelPaint, MAT.PAINT, sections);
+  wheelFace(mesh, 0.118, 0.204, 0.213, "#d8d4c8", MAT.METAL, sections);
+  wheelFace(mesh, 0.090, 0.0, 0.066, wheelPaint, MAT.PAINT, sections);
+  wheelFace(mesh, 0.092, 0.0, 0.031, "#5b5a55", MAT.METAL, 20);
+  wheelFace(mesh, 0.095, 0.0, 0.020, "#8d352c", MAT.LENS, 20);
   if (detailed && !moving) for (let i = 0; i < 24; i++) for (let j = 0; j < 3; j++) {
-    const r = .145 + .019 * j, t = i * TAU / 24 + .045 * j;
+    const r = (.145 + .019 * j) * DISC, t = i * TAU / 24 + .045 * j;
     const p = [.0615, r * Math.cos(t), r * Math.sin(t)];
     const hole = k => [p[0], p[1] + Math.cos(k * TAU / 8) * .0036, p[2] + Math.sin(k * TAU / 8) * .0036];
     for (let k = 0; k < 8; k++) mesh.triangle(p, hole(k), hole(k + 1), "#1d1f1e", MAT.DECAL, [1, 0, 0]);
   }
-  if (moving && !detailed) wheelFace(mesh, .104, .073, .220, "#989285", MAT.PAINT, sections);
+  if (moving && !detailed) wheelFace(mesh, .100, .066, .200, "#6e6b64", MAT.PAINT, sections);
   if (!moving) for (let i = 0; i < 6; i++) {
     const a = i * spokeRepeat + .14;
     const p = (x, radius, angle) => [x, radius * Math.cos(a + angle), radius * Math.sin(a + angle)];
     if (!detailed) {
-      mesh.quad(p(.11, .074, -.30), p(.11, .228, -.134),
-        p(.11, .228, .134), p(.11, .074, .30), ivory, MAT.PAINT, [1, 0, 0]);
+      mesh.quad(p(.10, .066, -.30), p(.10, .202, -.134),
+        p(.10, .202, .134), p(.10, .066, .30), wheelPaint, MAT.PAINT, [1, 0, 0]);
       continue;
     }
     smoothGrid(mesh, spokeProfile.map(([r, x, w]) => [
       p(x - .015, r, -w - .047), p(x - .003, r, -w), p(x, r, -.045),
       p(x, r, .045), p(x - .003, r, w), p(x - .015, r, w + .047),
-    ]), ivory, MAT.PAINT);
+    ]), wheelPaint, MAT.PAINT);
   }
   if (detailed && !moving) for (let i = 0; i < 5; i++) {
     const a = i * TAU / 5;
-    const lug = [0.117, 0.050 * Math.cos(a), 0.050 * Math.sin(a)];
+    const lug = [0.089, 0.046 * Math.cos(a), 0.046 * Math.sin(a)];
     tube(mesh, lug, add(lug, [0.013, 0, 0]), 0.010, "#84827c", MAT.METAL, 6, 0.009);
     tube(mesh, add(lug, [0.010, 0, 0]), add(lug, [0.015, 0, 0]), 0.006, "#acaa9e", MAT.METAL, 6);
   }
@@ -896,11 +932,11 @@ function caliper(mesh) {
       });
     }), color, material, true);
   };
-  sweep(.067, .163, .025, .039, -.52, .30, "#b8913f", MAT.PAINT);
+  sweep(.067, .163 * DISC, .025, .033, -.62, .38, "#b8913f", MAT.PAINT);
   // Pad backing plates show as darker slivers either side of the rotor.
-  sweep(.067, .178, .016, .022, -.58, .36, "#3a3631", MAT.METAL);
+  sweep(.067, .178 * DISC, .016, .019, -.68, .44, "#3a3631", MAT.METAL);
   for (const theta of [-.40, .18]) {
-    const p = [.092, .150 * Math.cos(theta), .150 * Math.sin(theta)];
+    const p = [.092, .150 * DISC * Math.cos(theta), .150 * DISC * Math.sin(theta)];
     tube(mesh, p, add(p, [.005, 0, 0]), .0085, "#5d5850", MAT.METAL, 6, .0075);
   }
 }
@@ -1058,12 +1094,12 @@ function cockpit(mesh) {
   tube(mesh, [.146, .218, .185], [.146, .225, .186], .026, "#6c6c62", MAT.METAL, 12, .019);
 
   for (const side of [-1, 1]) {
-    const x = side * 0.752;
-    tube(mesh, [x, 0.325, 0.847], [side * 0.578, 0.795, 0.193], 0.035, "#3d413f", MAT.LEATHER, 9);
-    tube(mesh, [x - side * 0.028, 0.326, 0.841], [side * 0.550, 0.789, 0.203], 0.011, "#666662", MAT.DIFFUSE, 5);
+    const a0 = pillars.a[0];
+    tube(mesh, [side * (a0[0] - .004), a0[1], a0[2] + .003], [side * 0.578, 0.795, 0.193], 0.035, "#3d413f", MAT.LEATHER, 9);
+    tube(mesh, [side * (a0[0] - .032), a0[1] + .001, a0[2] - .003], [side * 0.550, 0.789, 0.203], 0.011, "#666662", MAT.DIFFUSE, 5);
     tube(mesh, [side * 0.566, 0.792, 0.193], [side * 0.567, 0.777, -0.722], 0.032, "#363a39", MAT.LEATHER, 9);
-    planeBox(mesh, side * 0.744, 0.17, -0.025, 0.112, 0.299, 1.25, "#393d3c", MAT.LEATHER);
-    tube(mesh, [side * .694, .307, -.545], [side * .714, .319, .650], .013, "#6b5b49", MAT.LEATHER, 8);
+    planeBox(mesh, side * 0.737, 0.1975, -0.025, 0.06, 0.355, 1.25, "#393d3c", MAT.LEATHER);
+    tube(mesh, [side * .684, .307 + BELT_LIFT, -.545], [side * .694, .319 + BELT_LIFT, .600], .013, "#6b5b49", MAT.LEATHER, 8);
     planeBox(mesh, side * 0.637, 0.192, 0.175, 0.040, 0.042, 0.134, "#575c57", MAT.METAL);
     mirror(mesh, side);
   }
@@ -1248,7 +1284,7 @@ function inspectionCoachwork(mesh) {
   }
   // The two endplates are bonded to the original wing with exposed alloy hardware.
   for (const side of [-1, 1]) for (const z of [-2.046, -1.925]) {
-    fastener(mesh, [side * .806, .404, z], [side, 0, 0], .007, "#bfaa8f", .0038);
+    fastener(mesh, [side * .806, .460, z], [side, 0, 0], .007, "#bfaa8f", .0038);
   }
 }
 
@@ -1327,7 +1363,7 @@ function inspectionHub(mesh) {
   for (let i = 0; i < 20; i++) {
     const a = i * TAU / 20;
     for (let j = 0; j < 3; j++) {
-      const r = .143 + .016 * j;
+      const r = (.143 + .016 * j) * DISC;
       const t = a + .030 * j;
       const p = [.0625, r * Math.cos(t), r * Math.sin(t)];
       const radius = .0032;
@@ -1338,27 +1374,28 @@ function inspectionHub(mesh) {
       }
     }
   }
-  const a = .85, r = .224;
+  const a = .85, r = .224 * RIM;
   const p = (x, rr) => [x, Math.cos(a) * rr, Math.sin(a) * rr];
   tube(mesh, p(.110, r), p(.132, r - .004), .0064, "#45484a", MAT.RUBBER, 10, .0052);
   tube(mesh, p(.132, r - .004), p(.147, r - .008), .0049, "#aaa084", MAT.METAL, 10, .0042);
   const clip = (u, v) => [.118 + .002 * Math.cos(u * Math.PI), Math.cos(a + .81 + u * .133) * v,
     Math.sin(a + .81 + u * .133) * v];
-  smoothGrid(mesh, [0, .17, .69, 1].map(u => [clip(u, .230), clip(u, .236), clip(u, .240)]),
+  smoothGrid(mesh, [0, .17, .69, 1].map(u => [clip(u, .230 * RIM), clip(u, .236 * RIM), clip(u, .240 * RIM)]),
     "#877d6f", MAT.METAL);
 }
 
 function inspectionCaliper(mesh) {
   caliper(mesh);
-  const cap = [.092, .182, -.023];
+  const radial = ([x, y, z]) => [x, y * DISC, z * DISC];
+  const cap = radial([.092, .182, -.023]);
   planeBox(mesh, ...cap, .010, .025, .074, "#a57553", MAT.METAL);
   mappedLetters(mesh, "S4", .009, (x, y) => add(cap, [.006, y - .006, x]),
     "#d7ab7e", [1, 0, 0], MAT.METAL);
   for (const z of [-.066, .026]) {
-    fastener(mesh, [.091, .166, z], [1, 0, 0], .0079, "#8f8572", .0041);
+    fastener(mesh, radial([.091, .166, z]), [1, 0, 0], .0079, "#8f8572", .0041);
   }
-  tube(mesh, [.068, .189, -.059], [.080, .208, -.052], .0053, "#a6a194", MAT.METAL, 8, .0046);
-  tube(mesh, [.079, .206, -.053], [.084, .218, -.051], .0046, "#40453f", MAT.RUBBER, 8, .0040);
+  tube(mesh, radial([.068, .189, -.059]), radial([.080, .208, -.052]), .0053, "#a6a194", MAT.METAL, 8, .0046);
+  tube(mesh, radial([.079, .206, -.053]), radial([.084, .218, -.051]), .0046, "#40453f", MAT.RUBBER, 8, .0040);
 }
 
 function inspectionCoilover(mesh) {
@@ -1414,9 +1451,9 @@ function inspectionTire(mesh, travel, labelSide) {
 
 function tireLettering(mesh, travel, labelSide) {
   const sideGlyph = (a, lower = false) => (x, y) => {
-    const r = lower ? .295 - y : .272 + y;
+    const r = lower ? .286 - y : .262 + y;
     const angle = a + (lower ? -1 : 1) * labelSide * x / r;
-    const treadFace = .116 - Math.max(0, r - .288) * .23;
+    const treadFace = .1175 - Math.max(0, r - .278) * .23;
     return softenContact(treadFace + .0022, Math.cos(angle) * r, Math.sin(angle) * r, travel);
   };
   mappedLetters(mesh, "PASS S1", .017, sideGlyph(.03), "#777871", [1, 0, 0], MAT.TIRE);
@@ -1425,7 +1462,7 @@ function tireLettering(mesh, travel, labelSide) {
   for (let i = 0; i < 2; i++) {
     const at = 1.50 + i * Math.PI;
     const p = (r, a) => softenContact(.118, Math.cos(a) * r, Math.sin(a) * r, travel);
-    mesh.triangle(p(.280, at - .030), p(.280, at + .030), p(.293, at),
+    mesh.triangle(p(.268, at - .030), p(.268, at + .030), p(.281, at),
       "#5e625a", MAT.TIRE, [1, 0, 0]);
   }
 }

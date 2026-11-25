@@ -105,13 +105,13 @@ export class CarGeometry {
 
   deck(samples, fractions, color, material) {
     this.bound([-.86, .08, samples[0]]);
-    this.bound([.86, .36, samples.at(-1)]);
+    this.bound([.86, .42, samples.at(-1)]);
     return this.section(DECK, samples, fractions, 0, 0, color, material, false);
   }
 
   side(samples, fractions, side, skinOffset, color, material, reverse = false) {
     this.bound([side * (.66 + skinOffset), -.42, samples[0]]);
-    this.bound([side * (.96 + skinOffset), .31, samples.at(-1)]);
+    this.bound([side * (.96 + skinOffset), .41, samples.at(-1)]);
     return this.section(SIDE, samples, fractions, side, skinOffset, color, material, reverse);
   }
 

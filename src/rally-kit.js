@@ -8,6 +8,7 @@
 // stays. Retrofits are the X roof brace, X door bars, a harness bar and FIA 8857 padding.
 // Main hoop and longitudinals use 45 x 2.5 mm tube; braces use 38 x 2.5 mm.
 import { MAT } from "./renderer.js";
+import { BELT_LIFT, screen } from "./car-surface.js";
 
 const MAIN = .0225, BRACE = .019;
 // Satin grey enamel: diffuse. The IBL probe is captured outside the car, so a glossy
@@ -909,7 +910,7 @@ export function tub(mesh, floor = true) {
   mesh.box([0, -.245, -.07], [.20, .09, 1.56], paintGrey, MAT.DIFFUSE);           // transmission tunnel
   mesh.box([.169, -.018, .252], [.242, .222, .71], "#282c30", MAT.RUBBER);         // centre console
   for (const s of [-1, 1]) {
-    mesh.box([s * .715, 0, -.12], [.03, .58, 1.56], vinyl, MAT.LEATHER);           // door cards
+    mesh.box([s * .715, BELT_LIFT / 2 - .01, -.12], [.03, .56 + BELT_LIFT, 1.56], vinyl, MAT.LEATHER);           // door cards
     // Fabric door pull (the armrest went for the door bars).
     const a = [s * .698, .19, .05], b = [s * .694, .12, .12], c = [s * .698, .19, .19];
     mesh.tube(a, b, .009, "#a8321f", MAT.LEATHER, 6);
@@ -920,9 +921,9 @@ export function tub(mesh, floor = true) {
 }
 
 // ---- M10d: wipers and the interior mirror -------------------------------------------------------
-// Windscreen frame: bottom edge y .317 at z .854, rising along `along` to the header.
+// Windscreen frame: bottom edge on the belt (car-surface screen), rising along `along` to the header.
 const SCREEN_ALONG = unit([0, .47, -.658]), SCREEN_OUT = unit([0, .658, .47]);
-const onScreen = (x, v, lift) => add(add([x, .317, .854], scale(SCREEN_ALONG, v)), scale(SCREEN_OUT, lift));
+const onScreen = (x, v, lift) => add(add([x, screen[1][1], screen[1][2]], scale(SCREEN_ALONG, v)), scale(SCREEN_OUT, lift));
 
 // Tandem wipers parked along the bottom of the screen, both sweeping towards the co-driver.
 export function wipers(mesh, level = "high") {

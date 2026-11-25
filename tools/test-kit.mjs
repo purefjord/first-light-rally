@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CarGeometry } from '../src/car-geometry.js';
 import { fitting } from '../src/car.js';
-import { profile } from '../src/car-surface.js';
+import { backlight, profile, screen } from '../src/car-surface.js';
 import { cagePads, cageSegments } from '../src/rally-kit.js';
 
 const CLEAR = .008;
@@ -122,8 +122,8 @@ const glassPlanes = (() => {
   };
   const s = 1;
   return {
-    screen: plane([-.752, .317, .854], [.752, .317, .854], [.588, .787, .196]),
-    backlight: plane([.729, .29, -1.535], [-.729, .29, -1.535], [-.566, .744, -.646]),
+    screen: plane(screen[0], screen[1], screen[2]),
+    backlight: plane(backlight[0], backlight[1], backlight[2]),
     frontSide: side => plane([side * .754, .307, .852], [side * .588, .824, .191], [side * .779, .288, -.697]),
     rearSide: side => plane([side * .78, .288, -.708], [side * .569, .797, -.541], [side * .797, .278, -1.442]),
     s,
