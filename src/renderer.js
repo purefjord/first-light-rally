@@ -1582,7 +1582,7 @@ export class Renderer {
     this.skyVAO = gl.createVertexArray();
     this.particleVAO = gl.createVertexArray();
     this.particleBuffer = gl.createBuffer();
-    this.particleData = new Float32Array(PARTICLE_STRIDE * 1024);
+    this.particleData = new Float32Array(PARTICLE_STRIDE * 2048);
     this.transparent = [];
     this.opaque = [];
     this.distant = [];

@@ -1,12 +1,13 @@
 # Status
 
-**State (2026-11-25, late): M0–M4 done; M5 road mostly done (asphalt/banks, tyre marks, guide
-posts); M6 car started (M6a grime, M6b headlamps/trim). Next: rest of M6, or user feedback.**
-583 KB / 1,400 KB. Tests green (qa-sim, qa-dynamics, node --test 10/10, qa-production),
-run times bit-identical (1:52.993 / 1:53.736 / 1:53.636). Whole frame 4.7 ms GPU median
+**State (2026-11-25, night): M0–M4 done; M5 road mostly done; M6 car done (grime, lamps,
+brakes, wing, driver, paint, glowing rotors); M7 FX mostly done (exhaust steam, lens flare,
+replay DoF, road vibration). Next: M9 (load time, presets, docs, v2.0) — M8 sound needs the user's ears.**
+602 KB / 1,400 KB. Tests green (qa-sim, qa-dynamics, node --test 10/10, qa-production),
+run times bit-identical (1:52.993 / 1:53.736 / 1:53.636). Whole frame 4.8 ms GPU median
 (p95 5.3) at 1080p on the Arc B580 (headless runs vary ±0.5 ms). Page ready ~4.7 s (was 2.55 s before M3: ~1.1 s shader compile, ~0.4 s trees +
 rocks, ~0.45 s terrain bake) — close to the 5 s budget; M9 must claw it back (parallel compile).
-Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b,m5c}/` (m2 = before M3).
+Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b,m5c,m6a,m6b,m6c,m6d,m6f,m7a,m7b}/` (m2 = before M3).
 
 ## Session log
 - **2026-11-24** — Took ownership of v1.5 (Codex build) from Downloads; git baseline `e1ef7b2`.
@@ -55,6 +56,22 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b
   silvered paraboloids (MAT.MIRROR), clear lens; leather/rubber/tyre grain is smooth noise (the
   hashed grain was the blocky camo on all black trim). Car close-up views used for M6 are listed
   under NEXT STEPS.
+- **2026-11-25 (night)** — User: "continue iterate til done". M6c: gold twin-piston calipers
+  (swept rounded arc, PAINT), cross-drilled rotors, brake dust on rims/rotors (wheel branch of
+  `carGrimeMask`, fixed to the rotating part), fluted selective-yellow fog lamps over a chrome
+  bowl, bold filled door numerals. M6d: real airfoil rear wing (the old plate was edge-on and
+  ~3 mm thick) with endplates + blade stands; driver re-seated 35 cm lower (seat cushions were
+  missing, hips sat at wheel height), shaped torso, harness, thighs, two-bone IK arms from the
+  shoulders to the glove cuffs on the turning wheel (`armPose`, drawn inside and at high LOD
+  outside). M6e: orange peel finer and axis-projected; grime streaks horizontal. M6f: rotor glow
+  from a render-side `brakeHeat` (main.js: braking power per mass, hotter cools faster; QA line
+  peaks ~0.5 = faint, hard stops reach 1) → `brakeGlow` uniform, front 1.0 / rear 0.62.
+  M7a: exhaust condensation in spray.js (deterministic 60 Hz emitter, live/replay/seek), screen-
+  space lens ghosts + halo from bloom level 4 above a threshold (`flare` setting 0.03).
+  M7b: replay trackside DoF (40-tap golden spiral, focus on car, aperture from focal length),
+  chase/onboard road vibration phased by stage distance. Flurries ("diamond dust") tried and
+  dropped: TAA erases pixel-sized flakes that move ~1 px/frame. Photo mode gained `aim`/`from`
+  (car-local [right, up, forward]), `heat`, `dof`, and advances spray on a fixed 60 Hz clock.
 
 ## NEXT STEPS
 1. Start the server (from the project folder): `node tools/build.mjs; node tools/serve.mjs`
@@ -64,10 +81,12 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b
    then read `<out>/sheet.jpg`.
 3. **Ask for a verdict on the trees (commit `41c339a`) and the M5 road** — neither judged by the
    user yet. Fix anything they flag first.
-4. **M6 car** continues (PLAN.md). Seen in close-ups but not done: paint orange peel reads a bit
-   hammered at ~1 m; fog lamps are flat cream discs; rims are flat ivory paint; tyre sidewall
-   detail only in inspection; glowing discs need a brake-temperature state (none in physics yet);
-   cockpit pass. Car views: `--view 'front34={"s":200,"view":"trackside","at":205.5,"side":-3.2,"height":0.9,"fov":0.55}'`,
+4. **M9** next (PLAN.md): load time (~4.7 s, budget 5 s → parallel shader compile), quality
+   presets, final docs, v2.0. M8 sound waits for the user's ears. M7 leftovers: spindrift off
+   ridges, volumetric headlight cones in mist/gallery. M6 leftovers: tyre sidewall lettering
+   outside inspection, glass grime. Car views (also `aim`/`from` car-local, e.g.
+   `{"s":200,"view":"trackside","from":[-1.9,-0.2,1.9],"aim":[-0.85,-0.25,1.24],"fov":0.45}` = left
+   front wheel): `--view 'front34={"s":200,"view":"trackside","at":205.5,"side":-3.2,"height":0.9,"fov":0.55}'`,
    side (at 200.3, side -5.5, h .85, fov .5), rear34 (at 195, side 2.8), lamp (at 203.2, side -1.2,
    h .65, fov .22), wheel (at 201.6, side -2.3, h .45, fov .32); s=2900 shows end-of-stage grime.
    M5 leftovers if wanted: snow/slush ruts off the

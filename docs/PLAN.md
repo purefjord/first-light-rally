@@ -120,7 +120,7 @@ screenshots from fixed stations in `docs/shots/<milestone>/`, STATUS.md updated,
 - Wet road: **screen-space reflections** (TAA-resolved) + the existing planar car reflection.
 - Dynamic **tyre marks** and slush tracks laid by the car during the run (and replay).
 
-### M6 — The car (hero object) *(started 2026-11-25: M6a grime by stage distance, M6b headlamps/trim)*
+### M6 — The car (hero object) *(done 2026-11-25: grime + brake dust, chrome lamps, fluted fog lamps, calipers + drilled glowing rotors, airfoil wing, IK driver arms, finer orange peel; not done: LOD tessellation, sidewall lettering outside inspection, glass grime, headlight cones)*
 - Raise tessellation of the analytic surfaces with distance LOD (the parametric approach
   allows this); panel gaps, proper lamp internals (reflector bowls, fluted lenses), tyre sidewall
   lettering and tread geometry, drilled discs that **glow under heavy braking**.
@@ -129,7 +129,7 @@ screenshots from fixed stations in `docs/shots/<milestone>/`, STATUS.md updated,
 - Glass: IBL + SSR reflections, tint, grime; volumetric headlight cones in mist and the gallery.
 - Cockpit fidelity pass (stitching, materials, driver arms/gloves).
 
-### M7 — Motion & FX
+### M7 — Motion & FX *(mostly done 2026-11-25: exhaust condensation, lens ghosts/halo, replay DoF, road vibration; flurries dropped (TAA); open: spindrift, director polish)*
 - GPU particles: snow roost and slush spray from each tyre, **cold-air exhaust condensation**,
   spindrift blowing off ridges, light flurries.
 - Physically based lens flare from the low sun; depth of field in replay cameras; road-driven
