@@ -72,7 +72,6 @@ void main() {
       // Tier tips droop: the edge falls with distance from the axis.
       float edge = width * rag;
       cover = (1.0 - smoothstep(edge * 0.85, edge, x)) * step(0.025, y) * step(y, 0.995);
-      cover *= 0.82 + 0.18 * sin(x * 140.0 + y * 230.0);
       tierTop = smoothstep(0.75, 0.98, phase) * (0.5 + 0.5 * hash(row + 9.0));
     } else {
       // Stone pine: rounded, clumpy crown on a visible bole.
@@ -89,9 +88,11 @@ void main() {
           tierTop = smoothstep(0.2, 0.9, rel.y / radius);
         }
       }
-      cover *= 0.8 + 0.2 * sin(p.x * 150.0 + y * 210.0);
     }
-    float shadeIn = 0.5 + 0.5 * smoothstep(0.0, 0.3, x) * smoothstep(0.0, 0.6, y);
+    // Needle texture lives in the shading, not the coverage: modulated coverage turns into
+    // hatching under the hashed alpha test when a near tree's core card is seen up close.
+    float shadeIn = (0.5 + 0.5 * smoothstep(0.0, 0.3, x) * smoothstep(0.0, 0.6, y))
+      * (0.86 + 0.14 * sin(x * 150.0 + y * 210.0));
     best = vec4(max(cover, trunk), mix(shadeIn, 0.3, trunk), 0.45 + 0.7 * tierTop, 1.0);
   } else if (!pine) {
     // A dense frond of needles, ragged at the edge: spruce boughs are solid
@@ -117,27 +118,39 @@ void main() {
       }
     }
   } else {
-    // Bare twig to the tufts; each tuft radiates long needles from a point.
+    // Stone-pine branch end: a bare twig carrying brush-like tufts. Short side twigs end in
+    // fascicles of long needles (5-9 cm) fanned forward over a cone, tapering to their tips,
+    // with sky between them; dense only at the core of each brush.
     vec2 a = vec2(0.0, 0.5), b = vec2(0.62, 0.52);
     float along;
     float d = segment(p, a, b, along);
-    float wood = 1.0 - smoothstep(0.010, 0.016, d);
+    float wood = 1.0 - smoothstep(0.008, 0.014, d);
     if (wood > best.r) best = vec4(wood, 0.35, 0.55, 1.0);
-    for (int t = 0; t < 7; t++) {
+    for (int t = 0; t < 9; t++) {
       float id = float(t) + 40.0;
-      vec2 centre = mix(vec2(0.42, 0.51), vec2(0.86, 0.53), float(t) / 6.0)
-        + (vec2(hash(id), hash(id + 3.0)) - 0.5) * vec2(0.12, 0.22);
-      float reach = 0.20 + 0.10 * hash(id + 7.0);
+      vec2 centre = mix(vec2(0.40, 0.51), vec2(0.86, 0.53), float(t) / 8.0)
+        + (vec2(hash(id), hash(id + 3.0)) - 0.5) * vec2(0.10, 0.30);
+      float twigAlong;
+      float dt = segment(p, vec2(centre.x - 0.07, mix(0.5, 0.52, centre.x - 0.07)), centre, twigAlong);
+      float twigWood = 1.0 - smoothstep(0.004, 0.008, dt);
+      if (twigWood > best.r) best = vec4(twigWood, 0.4, 0.55, 1.0);
+      float reach = 0.12 + 0.07 * hash(id + 7.0);
       vec2 rel = p - centre;
       float r = length(rel);
-      if (r > reach * 1.1) continue;
-      float angle = atan(rel.y, rel.x);
-      // About 36 needles per tuft, strokes from a dense core.
-      float needles = abs(sin(angle * 18.0 + id * 2.3));
-      float edge = reach * (0.72 + 0.28 * abs(sin(angle * 2.5 + id)) * abs(sin(angle * 4.1 - id)));
-      float strokes = 1.0 - smoothstep(0.55, 0.95, needles);
-      float cover = (1.0 - smoothstep(edge * 0.8, edge, r)) * (0.62 + 0.38 * strokes);
-      if (cover > best.r) best = vec4(cover, 0.5 + 0.5 * r / reach, 0.75 + 0.25 * hash(id), 1.0);
+      if (r > reach || r < 1e-4) continue;
+      // Needles curve up a little as they leave the twig; the brush points forward.
+      float angle = atan(rel.y, rel.x) - r * 1.4;
+      float aim = (hash(id + 5.0) - 0.5) * 0.7 + (centre.y - 0.52) * 2.0;
+      float fan = 1.0 - smoothstep(1.0, 1.75, abs(angle - aim));
+      float k = angle * 30.0 + id * 2.3;
+      float needle = floor(k);
+      float len = reach * (0.5 + 0.5 * hash(needle * 1.37 + id * 7.0));
+      float offAxis = abs(fract(k) - 0.5) / 30.0 * r;
+      float thickness = 0.0026 * (1.0 - 0.65 * r / len);
+      float stroke = (1.0 - smoothstep(thickness, thickness + 0.0018, offAxis)) * (1.0 - smoothstep(len * 0.9, len, r));
+      float core = 1.0 - smoothstep(0.012, 0.028, r);
+      float cover = max(stroke, core) * fan;
+      if (cover > best.r) best = vec4(cover, 0.45 + 0.55 * r / reach, 0.75 + 0.25 * hash(id + needle * 0.1), 1.0);
     }
   }
   spray = best;
@@ -218,7 +231,8 @@ function standing(mesh, material, site, tile, width, random, core = false) {
       [x + side[0], y + H, z + side[2]], [x - side[0], y + H, z - side[2]]];
     const uv = [[0, 0], [1, 0], [1, 1], [0, 1]];
     const normals = corners.map(c => normalize([c[0] - x, 0.5 * width, c[2] - z]));
-    const colors = uv.map(([u, v]) => [tile * 0.25 + u * 0.25, v, 0.8 + 0.2 * random(), snow * 0.5]);
+    // A near tree's core is the shaded inside of the crown, not a lit outer surface.
+    const colors = uv.map(([u, v]) => [tile * 0.25 + u * 0.25, v, (core ? 0.45 : 0.8) + 0.2 * random(), snow * (core ? 0.2 : 0.5)]);
     mesh.quad(corners[0], corners[1], corners[2], corners[3], colors, material, normals);
   }
   if (core) return;
@@ -322,17 +336,17 @@ function stonePine(wood, mesh, material, site, random, detail) {
       // Two smaller tuft clusters along the branch: no single card is big
       // enough to read as a sheet.
       const rolls = detail > 0.5 ? [-0.95, 0.05, 1.05] : [0.2];
-      for (const [from, size, twist] of [[0.3, 0.42, 0], [0.62, 0.4, 0.5]]) {
+      for (const [from, size, twist] of [[0.25, 0.46, 0], [0.5, 0.48, 0.5], [0.72, 0.44, 1.1]]) {
         const tuft = add(at, scale(axis, length * from));
         for (const roll of rolls) {
           const r = roll + twist;
           const side = normalize(add(scale(flat, Math.cos(r)), scale(cross(axis, flat), Math.sin(r))));
-          card(mesh, material, tuft, axis, side, length * size, length * size * 0.8, 1, shade, snow * 0.9, at, length * 0.03);
+          card(mesh, material, tuft, axis, side, length * size, length * size * 0.8, 1, shade, snow * 0.6, at, length * 0.03);
         }
       }
     }
   }
-  standing(mesh, material, site, 3, radius * 1.6, random, true);
+  standing(mesh, material, site, 3, radius * 1.15, random, true);
 }
 
 // Dwarf mountain pine: a low mound of stems creeping outward and up.
