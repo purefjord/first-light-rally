@@ -1338,9 +1338,36 @@ void main() {
     vec3 sunlight = vec3(1.23, 0.91, 0.59) * warmLight;
     vec3 highlight = sunlight * lobe;
     if (mat == 6) {
+      // The cockpit's own windscreen pane (alpha ~0) carries only the road film: seen from inside,
+      // the glass reflects the dark dash, not the sky.
+      float inner = step(tint.a, 0.01);
       base *= 0.43 * (1.0 - interfaceF);
-      specular += reflection * interfaceF * 0.76 + highlight;
+      specular += (reflection * interfaceF * 0.76 + highlight) * (1.0 - inner);
       alpha *= mix(0.78, 1.13, fresnel);
+      if (vehicle > 0.5 && carFrame.w > 0.0) {
+        // Road film building up over the stage: dried spray droplets and a thin film, streaked up
+        // and outwards by the airflow; heaviest low on the glass and by the pillars, where the
+        // parked wipers never reach. A dirty screen scatters the low sun into a veiling haze.
+        float amount = clamp((carFrame.w - 0.25) * 1.6, 0.0, 1.0);
+        float low = 1.0 - smoothstep(0.30, 0.66, local.y);
+        // Side glass faces the car's right axis: there only wheel spray reaches, low down.
+        float sideGlass = smoothstep(0.55, 0.8, abs(dot(n, lampRight)));
+        float pillar = smoothstep(0.40, 0.72, abs(local.x)) * (1.0 - sideGlass);
+        // Streaks on rotated axes; droplets as round spots jittered one per cell.
+        vec2 at = mat2(0.8, -0.6, 0.6, 0.8) * vec2(local.x * 30.0, local.y * 7.0 - abs(local.x) * 4.0 + local.z * 5.0);
+        // Analytic streaks (no noise call: fxc inlines each one into this giant shader).
+        float streak = smoothstep(0.55, 0.95, 0.5 + 0.5 * sin(at.x + 2.6 * sin(at.y * 0.9)));
+        // Droplets mapped in the glass's own plane (side panes lie in y-z), so they stay round.
+        vec2 cell = (sideGlass > 0.5 ? local.zy + local.x * 0.37 : local.xy + local.z * 0.37) * 46.0, id = floor(cell);
+        vec2 jitter = vec2(hash21(id), hash21(id + 17.0)) - 0.5;
+        float radius = 0.12 + 0.22 * hash21(id + 5.0);
+        float spots = (1.0 - smoothstep(radius * 0.6, radius, length(fract(cell) - 0.5 - jitter * 0.5))) * step(mix(0.35, 0.66, sideGlass), hash21(id + 9.0));
+        float dirt = amount * clamp((0.2 + 0.8 * max(low, pillar)) * (0.35 * streak * (1.0 - sideGlass) + 0.65 * spots), 0.0, 1.0);
+        vec3 film = vec3(0.62, 0.60, 0.56);   // dried road salt
+        base = mix(base, film, dirt);
+        alpha = max(alpha, dirt * 0.38);
+        specular += directSunlight() * warmLight * film * dirt * pow(max(0.0, dot(-view, sun)), 5.0) * 1.6;
+      }
     } else if (mat == 15) {
       // Silvered glass (tinted vertex colour) vs chrome lamp reflectors.
       float silvered = step(base.r + 0.04, base.b);

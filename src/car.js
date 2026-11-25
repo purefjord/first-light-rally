@@ -1591,6 +1591,12 @@ export function createCar(renderer) {
   const interior = upload(mesh => { cockpit(mesh); cage(mesh, "cockpit"); dashKit(mesh); });
   const dashGlass = upload(cockpitGlass);
   const sunShade = upload(cabinSunShade);
+  // The windscreen seen from inside: alpha ~0 marks it as the inner pane (only the road film shows).
+  const innerScreen = upload(mesh => {
+    const surface = curvedPane(screen, .038);
+    mesh.grid(Array.from({ length: 9 }, (_, j) => Array.from({ length: 13 }, (_, i) =>
+      surface(.015 + .97 * i / 12, .015 + .97 * j / 8, -.004))), [.3, .32, .3, .001], MAT.GLASS, true);
+  });
   const rollingWheel = upload(wheel);
   const motionWheel = upload(mesh => wheel(mesh, true));
   const lowRolling = upload(mesh => wheel(mesh, false, false));
@@ -1732,6 +1738,7 @@ export function createCar(renderer) {
         return [{ mesh: interior, model: body }, ...trip(state, body),
           { mesh: control, model: steerModel }, ...arms(body, steerModel), ...animated, ...dash,
           { mesh: dashGlass, model: body, transparent: true },
+          { mesh: innerScreen, model: body, transparent: true },
           { mesh: sunShade, model: body, transparent: true }];
       }
       const cameraOffset = view?.eye ? sub(view.eye, [state.x, state.y, state.z]) : [0, 0, 0];
