@@ -5,7 +5,7 @@ brakes, wing, driver, paint, glowing rotors); M7 FX mostly done (exhaust steam, 
 replay DoF, road vibration); M9 mostly done (lazy shader linking: cold start 5.85 → 5.1 s, warm
 1.3 s; README/RENDERING/VALIDATION/CREDITS rewritten for 2.0; tagged v2.0-rc1). Open: M8 sound
 (needs the user's ears) and the user's verdict on the look → then tag v2.0. M10 rally kit
-(user-requested 2026-11-25): M10a cage done; next M10b seats + crew (co-driver).**
+(user-requested 2026-11-25): M10a cage and M10b seats + crew done; next M10c footwell and controls.**
 603 KB / 1,400 KB. Tests green (qa-sim, qa-dynamics, node --test 10/10, qa-production),
 run times bit-identical (1:52.993 / 1:53.736 / 1:53.636). Whole frame 4.8 ms GPU median
 (p95 5.3) at 1080p on the Arc B580 (headless runs vary ±0.5 ms). Page ready ~4.7 s (was 2.55 s before M3: ~1.1 s shader compile, ~0.4 s trees +
@@ -133,6 +133,22 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b
   headrests, and the stays and diagonal leave from its shoulder. Minimum clearance is 9.8 mm.
   Gates: run times bit-identical, node --test 16/16, qa-production green, GPU median 4.92 → 4.86
   ms (noise), +10.3 KB, cold start 4.64–4.70 s. Frames: `docs/shots/m10a/`.
+  **M10b seats + crew:** both seats are fibreglass buckets swept along a spine fitted to the
+  torso: a cloth inner layer and a black outer shell, rolled rims, harness slots, a crotch-strap
+  opening, side mounts on floor rails and head wings. 6-point harnesses run as 50 mm webbing from
+  the harness bar through the slots, over the shoulders and down the chest to a cam lock, with
+  laps and subs. The webbing follows the exact suit surface (inverted superellipse). Torsos are
+  rounder, with sloped shoulders, collar, zip and name panel. Both crew wear HANS (retrofit) and
+  race boots. The **co-driver** (new) holds an open pace-note book with handwritten lines and a
+  spiral binding. Helmets are separate meshes, white with a red or blue crown stripe; they lean
+  against the corner and nod under braking from the smoothed physics accelerations. The
+  co-driver's head is tilted down to read. Fit-test findings fixed: the main-hoop diagonal now
+  starts 90 mm in from the co-driver's top corner (App. J allows 100 mm), so it passes between the
+  shoulder straps and behind both seats. The straps wrap the bar (drawn with the cage), and the
+  head wings were trimmed under the roof padding. Gotcha: qa-production runs the page without
+  `performance` (use `globalThis.performance ?? Date`). Gates: times bit-identical, 16/16,
+  qa-production green, GPU median 4.81 ms, cold start 4.63–4.68 s, build 647.8 KB (M10 so far
+  +21.8 KB of the +40 KB budget). Frames: `docs/shots/m10b/`.
 
 ## NEXT STEPS
 1. Start the server (from the project folder): `node tools/build.mjs; node tools/serve.mjs`

@@ -2,7 +2,7 @@ import { MAT, modelMatrix, multiplyMatrices, vehicleLampLevel } from "./renderer
 import { CarGeometry } from "./car-geometry.js";
 import { bodyStations, profile, sidePoint, softenContact, topPoint } from "./car-surface.js";
 import { UNLOADED_RADIUS } from "./physics.js";
-import { cage } from "./rally-kit.js";
+import { cabin, cage, CREW_X, HEAD_PIVOT, helmet } from "./rally-kit.js";
 
 const paint = "#bf2e1c";
 const flarePaint = "#b82b1b";
@@ -293,10 +293,8 @@ function exterior(mesh, glass, detailed, driver = true) {
   if (detailed) cabinSilhouettes(mesh, driver);
   else {
     planeBox(mesh, 0, .361, .584, 1.36, .15, .337, "#232827", MAT.LEATHER);
-    for (const x of [-.393, .393]) {
-      tube(mesh, [x, .29, -.43], [x, .635, -.574], .149, "#373c3a", MAT.LEATHER, 8, .111);
-      tube(mesh, [x, .628, -.568], [x, .706, -.599], .073, "#373c3a", MAT.LEATHER, 8, .066);
-    }
+    cabin(mesh, true, "low");
+    for (const x of [-CREW_X, CREW_X]) mesh.ellipsoid([x, .675, -.35], [.092, .108, .103], 6, 10, 1, "#d9d5c8", MAT.PAINT);
   }
   fascia(mesh, glass, detailed);
   chassisDetails(mesh, detailed);
@@ -363,67 +361,7 @@ function glazing(mesh, glass, detailed) {
 function cabinSilhouettes(mesh, driver) {
   planeBox(mesh, 0, 0.363, 0.599, 1.40, 0.15, 0.343, "#202427", MAT.RUBBER);
   planeBox(mesh, -0.37, 0.448, 0.487, 0.44, 0.16, 0.174, "#25292a", MAT.RUBBER);
-  for (const x of [-0.391, 0.391]) {
-    const seat = (dx, y, z) => [x + dx, y, z];
-    mesh.quad(seat(-0.21, 0.270, -0.42), seat(0.21, 0.270, -0.42),
-      seat(0.16, 0.616, -0.565), seat(-0.16, 0.616, -0.565), "#2e3438", MAT.LEATHER);
-    mesh.quad(seat(0.19, 0.260, -0.49), seat(-0.19, 0.260, -0.49),
-      seat(-0.16, 0.608, -0.609), seat(0.16, 0.608, -0.609), "#35383a", MAT.LEATHER);
-    tube(mesh, seat(0, 0.611, -0.578), seat(0, 0.690, -0.596), 0.078, "#33393a", MAT.LEATHER, 10, 0.066);
-    mesh.quad(seat(-0.21, -0.14, -0.36), seat(0.21, -0.14, -0.36),
-      seat(0.21, 0.270, -0.42), seat(-0.21, 0.270, -0.42), "#2e3438", MAT.LEATHER);
-    mesh.quad(seat(-0.20, -0.14, .02), seat(0.20, -0.14, .02),
-      seat(0.21, -0.12, -0.36), seat(-0.21, -0.12, -0.36), "#2e3438", MAT.LEATHER);
-    for (const dx of [-0.19, 0.19]) {
-      tube(mesh, seat(dx, -0.13, -0.34), seat(dx, -0.10, .01), .045, "#35383a", MAT.LEATHER, 8);
-      tube(mesh, seat(dx, -0.12, -0.38), seat(dx * .9, 0.45, -0.50), .05, "#35383a", MAT.LEATHER, 8, .04);
-    }
-    tube(mesh, seat(-0.15, 0.306, -0.415), seat(-0.143, 0.600, -0.541), 0.020, "#55534a", MAT.LEATHER, 6);
-    tube(mesh, seat(0.15, 0.306, -0.415), seat(0.143, 0.600, -0.541), 0.020, "#55534a", MAT.LEATHER, 6);
-  }
-  if (!driver) return;
-  const cx = -0.364;
-  smoothGrid(mesh, [[-.10, .16, .12, -.30], [.05, .155, .11, -.33], [.20, .16, .108, -.36], [.36, .175, .11, -.39],
-    [.47, .19, .10, -.41], [.525, .17, .085, -.42], [.555, .09, .06, -.42], [.585, .045, .045, -.40]]
-    .map(([y, w, d, z]) => Array.from({ length: 17 }, (_, i) => {
-      const a = i / 16 * TAU, c = Math.cos(a), s = Math.sin(a);
-      return [cx + Math.sign(c) * Math.abs(c) ** .6 * w, y, z + Math.sign(s) * Math.abs(s) ** .7 * d];
-    })), suit, MAT.LEATHER, true);
-  for (const side of [-1, 1]) {
-    tube(mesh, [cx + side * .09, -.05, -.30], [cx + side * .11, .10, .14], .075, suit, MAT.LEATHER, 10, .058);
-    tube(mesh, [cx + side * .11, .10, .14], [cx + side * .10, -.16, .30], .056, suit, MAT.LEATHER, 10, .045);
-    // Harness straps over the shoulders.
-    for (const [a, b] of [[[cx + side * .085, .552, -.47], [cx + side * .075, .545, -.32]],
-      [[cx + side * .075, .545, -.32], [cx + side * .06, .05, -.22]]]) {
-      tube(mesh, a, b, .012, "#9c3a24", MAT.LEATHER, 6);
-    }
-  }
-  const helmetCenter = [-0.364, 0.675, -0.350];
-  const helmet = Array.from({length: 9}, (_, row) => {
-    const phi = Math.PI * row / 8;
-    return Array.from({length: 17}, (_, column) => {
-      const a = TAU * column / 16;
-      return add(helmetCenter, [0.092 * Math.sin(phi) * Math.cos(a),
-        -0.108 * Math.cos(phi), 0.103 * Math.sin(phi) * Math.sin(a)]);
-    });
-  });
-  smoothGrid(mesh, helmet, "#aca89b", MAT.PAINT);
-  const visorPoint = (phi, a, shell) => add(helmetCenter, [
-    (.092 + shell) * Math.sin(phi) * Math.cos(a), -(.108 + shell) * Math.cos(phi),
-    (.103 + shell) * Math.sin(phi) * Math.sin(a),
-  ]);
-  const visor = [1.35, 1.50, 1.68, 1.88, 1.96].map(phi => Array.from({length: 17}, (_, i) => {
-    const u = i / 16;
-    return visorPoint(phi - .095 * Math.sin(u * Math.PI), mix(.23, 2.91, u), .0035);
-  }));
-  smoothGrid(mesh, visor, "#273330", MAT.LENS);
-  smoothGrid(mesh, visor.at(-1).map((p, index) => [
-    p, visorPoint(1.926 - .095 * Math.sin(index / 16 * Math.PI), mix(.23, 2.91, index / 16), .0044),
-  ]), "#6c6757", MAT.LEATHER);
-  for (const side of [-1, 1]) {
-    const pivot = add(helmetCenter, [side * .089, .018, .021]);
-    tube(mesh, pivot, add(pivot, [side * .007, 0, 0]), .011, "#666860", MAT.METAL, 12);
-  }
+  cabin(mesh, driver, "high");
 }
 
 const suit = "#2f4660";
@@ -1514,6 +1452,23 @@ export function createCar(renderer) {
       { mesh: forearm, model: segmentMatrix(elbow, wrist) },
       { mesh: joint, model: modelMatrix(elbow, 0, 0, 0) }];
   });
+  const helmets = [upload(mesh => helmet(mesh, paint)), upload(mesh => helmet(mesh, "#2b56a0"))];
+  const sway = { cue: [0, 0, 0], time: 0 };
+  const heads = (state, body) => {
+    const now = (globalThis.performance ?? Date).now() / 1000, dt = Math.min(.1, Math.max(0, now - sway.time));
+    sway.time = now;
+    const measured = [state.lateralAcceleration, state.verticalAcceleration, state.forwardAcceleration];
+    sway.cue = sway.cue.map((value, axis) =>
+      value + (clamp(measured[axis] || 0, -24, 24) - value) * (1 - Math.exp(-dt * (axis === 1 ? 14 : 7))));
+    const [lateral, vertical, forward] = sway.cue;
+    return helmets.map((mesh, index) => {
+      const x = (index ? 1 : -1) * CREW_X;
+      // The co-driver reads the notes; both heads lean against the corner and nod under braking.
+      const pitch = (index ? -.30 : -.02) + clamp(forward * .010 - vertical * .004, -.16, .16);
+      const roll = clamp(-lateral * .011, -.18, .18);
+      return { mesh, model: multiplyMatrices(body, modelMatrix([x + HEAD_PIVOT[0], HEAD_PIVOT[1], HEAD_PIVOT[2]], 0, pitch, roll)) };
+    });
+  };
   const pointer = upload(needle);
   const gears = Array.from({ length: 7 }, (_, gear) => upload(mesh =>
     strokes(mesh, gear < 1 ? "R" : String(gear), -.079, .310, .417, .013, "#aeb987", -1, MAT.EMISSIVE)));
@@ -1600,8 +1555,9 @@ export function createCar(renderer) {
       const beam = vehicleLampLevel(state, view?.fog);
       if (beam > .03) lights.push({ mesh: headlamps, model: body,
         light: mix(.25, 1.22, beam), noShadow: true });
-      const cabin = geometry === high && !detail ? [{ mesh: control, model: steerModel }, ...arms(body, steerModel)] : [];
-      return [{ mesh: detail?.parkedBody ?? geometry.coachwork, model: body }, ...cabin, ...lights, ...restWheelPositions.flatMap((rest, index) => {
+      const crew = geometry === high && !detail
+        ? [{ mesh: control, model: steerModel }, ...arms(body, steerModel), ...heads(state, body)] : [];
+      return [{ mesh: detail?.parkedBody ?? geometry.coachwork, model: body }, ...crew, ...lights, ...restWheelPositions.flatMap((rest, index) => {
         const telemetry = state.wheels?.[index];
         const center = Number.isFinite(telemetry?.y)
           ? [telemetry.x, telemetry.y, telemetry.z] : pointOn(body, rest);

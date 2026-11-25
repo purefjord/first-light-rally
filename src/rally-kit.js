@@ -58,8 +58,10 @@ function members() {
     list.push({ name: `${side} door bar (lower front)`, radius: BRACE,
       path: [inboard(onLine(...front, -.15)), inboard(onLine(...main, .22))] });
   }
-  // The diagonal runs from the co-driver's shoulder corner down to the driver's foot, behind both seats.
-  list.push({ name: "main hoop diagonal", radius: MAIN, path: [R("mainShoulder"), L("mainFoot")] });
+  // The diagonal runs from the crossbar 90 mm in from the co-driver's top corner (App. J allows
+  // 100 mm) down to the driver's foot, behind both seats and between the shoulder straps.
+  const crossbar = (x => [x, .750 + .016 * (1 - x / .49), -.588])(.40);
+  list.push({ name: "main hoop diagonal", radius: MAIN, path: [crossbar, L("mainFoot")] });
   list.push({ name: "roof diagonal", radius: BRACE, path: [L("frontTop"), R("mainTop")] });
   list.push({ name: "roof diagonal (cross)", radius: BRACE, path: [R("frontTop"), L("mainTop")] });
   const harness = s => onLine(node("mainKnee", s), node("mainShoulder", s), .50);
@@ -163,6 +165,13 @@ export function cage(mesh, level = "high") {
       }
     }
   }
+  // Harness wraps: the shoulder straps looped round the harness bar with a cam buckle.
+  const [hl] = members().filter(m => m.name === "harness bar").map(m => m.path);
+  for (const cx of [-CREW_X, CREW_X]) for (const s of [-1, 1]) {
+    const x = cx + s * WRAP, at = lerp(hl[0], hl[1], (x - hl[0][0]) / (hl[1][0] - hl[0][0]));
+    mesh.tube(add(at, [-.024, 0, 0]), add(at, [.024, 0, 0]), BRACE + .004, "#a8321f", MAT.LEATHER, 10);
+    mesh.box(add(at, [0, -.02, .022]), [.05, .03, .008], "#4a4c48", MAT.METAL);
+  }
   // Mounting feet: 3 mm plates bolted through the floor and the rear turrets.
   for (const s of [-1, 1]) for (const [name, sizeX, sizeZ] of [["mainFoot", .11, .09], ["frontFoot", .11, .10], ["stayFoot", .09, .09]]) {
     const [x, y, z] = node(name, s);
@@ -173,5 +182,249 @@ export function cage(mesh, level = "high") {
     for (const [dx, dz] of [[-.035, -.03], [.035, -.03], [0, .035]]) {
       mesh.tube([x + dx, top, z + dz], [x + dx, top + .006, z + dz], .007, "#a3a093", MAT.METAL, 6);
     }
+  }
+}
+
+// ---- M10b: seats and crew --------------------------------------------------------------------
+// The crew sit on the car's centre lines at x = -/+0.364 (driver left, co-driver right).
+export const CREW_X = .364;
+const SUIT = "#2f4660";
+const CLOTH = "#2b3140", SHELL = "#1d1e21", WEBBING = "#a8321f", ALLOY = "#9c9e99";
+
+// Fibreglass bucket (period shape, FIA-retrofit head wings). Spine stations from the front
+// lip up to the top of the head wings, fitted around the crew's torso (side view, y/z),
+// with the shell's half-width and bolster height at each station.
+const SEAT_SPINE = [
+  // y,     z,     half-width, bolster
+  [-.112, .030, .200, .030],
+  [-.128, -.130, .222, .080],
+  [-.126, -.300, .226, .098],
+  [-.085, -.432, .226, .098],
+  [.050, -.458, .222, .090],
+  [.200, -.484, .216, .085],
+  [.360, -.512, .226, .095],
+  [.470, -.523, .234, .090],
+  [.560, -.533, .196, .085],
+  [.640, -.543, .152, .105],
+  [.676, -.547, .138, .092],
+];
+// Cross-section across the seat: [x fraction, depth fraction] from one bolster lip to the other.
+const SEAT_PROFILE = [[-1, 1], [-1.02, .72], [-.98, .36], [-.86, .1], [-.6, 0], [-.28, -.1], [0, -.13],
+  [.28, -.1], [.6, 0], [.86, .1], [.98, .36], [1.02, .72], [1, 1]];
+
+function seatFrame(index) {
+  const [y, z] = SEAT_SPINE[index];
+  const before = SEAT_SPINE[Math.max(0, index - 1)], after = SEAT_SPINE[Math.min(SEAT_SPINE.length - 1, index + 1)];
+  const t = unit([0, after[0] - before[0], after[1] - before[1]]);
+  return { origin: [0, y, z], normal: [0, -t[2], t[1]] };   // towards the occupant
+}
+
+function seatPoint(cx, index, [fx, fd], offset = 0) {
+  const [, , width, bolster] = SEAT_SPINE[index];
+  const { origin, normal } = seatFrame(index);
+  const depth = fd * bolster + offset;
+  return [cx + fx * (width + (offset < 0 ? -offset * .8 : 0)), origin[1] + normal[1] * depth, origin[2] + normal[2] * depth];
+}
+
+function seat(mesh, cx, level) {
+  const inner = SEAT_SPINE.map((_, i) => SEAT_PROFILE.map(p => seatPoint(cx, i, p)));
+  const outer = SEAT_SPINE.map((_, i) => SEAT_PROFILE.map(p => seatPoint(cx, i, p, -.012)));
+  mesh.grid(inner, CLOTH, MAT.LEATHER, true);
+  mesh.grid(outer, SHELL, MAT.RUBBER, false);
+  if (level === "low") return;
+  // Rolled rim along both bolster lips, the front lip and the top.
+  const rim = (a, b) => mesh.tube(a, b, .008, SHELL, MAT.RUBBER, 6);
+  for (let i = 1; i < SEAT_SPINE.length; i++) for (const column of [0, SEAT_PROFILE.length - 1]) {
+    rim(lerp(inner[i - 1][column], outer[i - 1][column], .5), lerp(inner[i][column], outer[i][column], .5));
+  }
+  for (const row of [0, SEAT_SPINE.length - 1]) for (let k = 1; k < SEAT_PROFILE.length; k++) {
+    rim(lerp(inner[row][k - 1], outer[row][k - 1], .5), lerp(inner[row][k], outer[row][k], .5));
+  }
+  // Harness slots behind the shoulders, the crotch-strap opening at the front of the cushion.
+  for (const dx of [-.075, .075]) {
+    const a = seatPoint(cx + dx, 8, [-.12, -.11], .002), b = seatPoint(cx + dx, 8, [.12, -.11], .002);
+    const c = seatPoint(cx + dx, 7, [.12, -.12], .002), d = seatPoint(cx + dx, 7, [-.12, -.12], .002);
+    mesh.quad(a, b, lerp(b, c, .35), lerp(a, d, .35), "#08090a", MAT.DIFFUSE, [0, .26, .97]);
+  }
+  mesh.quad(seatPoint(cx, 1, [-.11, -.13], .002), seatPoint(cx, 1, [.11, -.13], .002),
+    seatPoint(cx, 2, [.11, -.13], .002), seatPoint(cx, 2, [-.11, -.13], .002), "#0b0c0d", MAT.DIFFUSE, [0, 1, 0]);
+  // Side-mount brackets on floor rails.
+  for (const s of [-1, 1]) {
+    const x = cx + s * .238;
+    mesh.box([x, -.205, -.215], [.006, .105, .30], ALLOY, MAT.METAL);
+    mesh.box([cx + s * .2, -.276, -.20], [.03, .022, .56], "#3c3e3b", MAT.METAL);
+    for (const z of [-.30, -.13]) mesh.tube([x - s * .004, -.19, z], [x + s * .006, -.19, z], .009, "#c5c3b8", MAT.METAL, 8);
+  }
+}
+
+// Flat 50 mm webbing laid along a polyline; `face` gives the direction the strap faces.
+function strap(mesh, points, face, width = .05, color = WEBBING) {
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1], b = points[i];
+    const normal = typeof face === "function" ? face(lerp(a, b, .5)) : face;
+    const side = scale(unit(cross(sub(b, a), normal)), width / 2);
+    mesh.quad(sub(a, side), add(a, side), add(b, side), sub(b, side), color, MAT.LEATHER, normal);
+  }
+}
+
+// Torso rings: [y, half-width, half-depth, centre z]. The pelvis sits on the cushion.
+const TORSO = [[-.10, .155, .115, -.30], [.05, .15, .105, -.33], [.20, .155, .105, -.36], [.34, .17, .11, -.385],
+  [.44, .185, .105, -.40], [.50, .185, .095, -.41], [.535, .165, .085, -.415], [.558, .12, .07, -.418],
+  [.575, .07, .055, -.41], [.59, .045, .045, -.40]];
+const SQUARE_X = .8, SQUARE_Z = .75;   // superellipse exponents of the suit's cross-section
+function torsoFront(cx, y, dx = 0) {
+  // Point on the suit's front surface at height y, dx off the centre line.
+  let i = 1;
+  while (i < TORSO.length - 1 && TORSO[i][0] < y) i++;
+  const [y0, w0, d0, z0] = TORSO[i - 1], [y1, w1, d1, z1] = TORSO[i];
+  const t = clamp01((y - y0) / (y1 - y0));
+  const w = w0 + (w1 - w0) * t, d = d0 + (d1 - d0) * t, z = z0 + (z1 - z0) * t;
+  // Invert the ring parametrisation: x = |cos a|^SQUARE_X * w, z = |sin a|^SQUARE_Z * d.
+  const cosine = Math.min(1, Math.abs(dx) / w) ** (1 / SQUARE_X), sine = Math.sqrt(Math.max(0, 1 - cosine * cosine));
+  return [cx + dx, y, z + d * sine ** SQUARE_Z + .01];
+}
+const clamp01 = x => Math.max(0, Math.min(1, x));
+
+function torso(mesh, cx, level) {
+  const columns = level === "low" ? 11 : 17;
+  mesh.grid(TORSO.map(([y, w, d, z]) => Array.from({ length: columns }, (_, i) => {
+    const a = i / (columns - 1) * Math.PI * 2, c = Math.cos(a), s = Math.sin(a);
+    return [cx + Math.sign(c) * Math.abs(c) ** SQUARE_X * w, y, z + Math.sign(s) * Math.abs(s) ** SQUARE_Z * d];
+  })), SUIT, MAT.LEATHER, true);
+  if (level === "low") return;
+  // Collar, chest zip and the embroidered name panel.
+  for (let i = 0; i < 12; i++) {
+    const a = i / 12 * Math.PI * 2, b = (i + 1) / 12 * Math.PI * 2;
+    const ring = t => [cx + Math.cos(t) * .052, .588, -.40 + Math.sin(t) * .05];
+    mesh.tube(ring(a), ring(b), .012, "#26394f", MAT.LEATHER, 6);
+  }
+  strap(mesh, [.56, .45, .3, .15].map(y => torsoFront(cx, y, .002)), [0, 0, 1], .006, "#1d2633");
+  const badge = torsoFront(cx, .43, .085 * Math.sign(cx || 1));
+  mesh.quad(add(badge, [-.03, -.009, .002]), add(badge, [.03, -.009, .002]), add(badge, [.03, .009, .002]),
+    add(badge, [-.03, .009, .002]), "#d8d3c2", MAT.DECAL, [0, 0, 1]);
+}
+
+function legs(mesh, cx, feet) {
+  for (const s of [-1, 1]) {
+    const hip = [cx + s * .09, -.05, -.30], knee = [cx + s * .11, .10, .14], foot = [cx + s * feet[0], feet[1], feet[2]];
+    mesh.tube(hip, knee, .075, SUIT, MAT.LEATHER, 10, .058);
+    mesh.tube(knee, foot, .056, SUIT, MAT.LEATHER, 10, .045);
+    mesh.ellipsoid(knee, [.06, .06, .06], 6, 10, 1, SUIT, MAT.LEATHER);
+    // Race boot: ankle cuff and a toe pointing at the pedals or footrest.
+    mesh.tube(add(foot, [0, .04, -.02]), add(foot, [0, -.01, .01]), .047, "#1a1b1d", MAT.LEATHER, 10, .043);
+    mesh.ellipsoid(add(foot, [0, -.03, .07]), [.045, .038, .11], 6, 12, 1, "#1a1b1d", MAT.LEATHER);
+  }
+}
+
+// Shoulder straps wrap the harness bar this far either side of each seat's centre line.
+const WRAP = .075;
+
+// Six-point harness: shoulder straps from the harness bar through the seat slots and over
+// the shoulders, laps from the seat-side anchors, and the two crotch straps, all into a cam lock.
+function harness(mesh, cx, level) {
+  const buckle = torsoFront(cx, .10);
+  for (const s of [-1, 1]) {
+    const slot = seatPoint(cx + s * .075, 8, [0, -.11], .004);
+    const bar = [cx + s * WRAP, .505, -.700];
+    const over = [cx + s * .088, .585, -.455];
+    strap(mesh, [add(bar, [0, .012, .03]), add(slot, [0, .012, -.012]), over], [0, 1, .25]);
+    strap(mesh, [over, add(torsoFront(cx, .52, s * .085), [0, .02, 0]), torsoFront(cx, .38, s * .07),
+      torsoFront(cx, .22, s * .04), add(buckle, [s * .02, .03, 0])], [0, .2, 1]);
+    const anchor = [cx + s * .215, -.07, -.33];
+    strap(mesh, [anchor, add(torsoFront(cx, -.02, s * .13), [0, 0, -.02]), add(buckle, [s * .03, -.01, 0])],
+      p => unit([s * .3, .8, .5]));
+    strap(mesh, [[cx + s * .035, -.115, -.06], add(buckle, [s * .012, -.03, 0])], [0, -.3, 1], .045);
+  }
+  mesh.ellipsoid(add(buckle, [0, 0, .008]), [.042, .042, .014], 6, 16, 1, "#a9aba6", MAT.METAL);
+  mesh.ellipsoid(add(buckle, [0, 0, .02]), [.022, .022, .006], 5, 12, 1, "#47494a", MAT.METAL);
+}
+
+// HANS (retrofit): the yoke over the shoulders and the collar behind the helmet.
+function hans(mesh, cx) {
+  const black = "#141516";
+  const pts = [[-.11, .545, -.32], [-.115, .585, -.40], [-.07, .62, -.47], [0, .632, -.485],
+    [.07, .62, -.47], [.115, .585, -.40], [.11, .545, -.32]].map(([x, y, z]) => [cx + x, y, z]);
+  for (let i = 1; i < pts.length; i++) mesh.tube(pts[i - 1], pts[i], .016, black, MAT.RUBBER, 8);
+  mesh.box([cx, .655, -.488], [.11, .07, .014], black, MAT.RUBBER);
+  for (const s of [-1, 1]) mesh.tube([cx + s * .05, .675, -.485], [cx + s * .088, .69, -.40], .005, "#3d3f3e", MAT.RUBBER, 5);
+}
+
+// Helmet in a local frame centred on the neck pivot (y up, z forward); stripe colour per crew member.
+export const HEAD_PIVOT = [0, .60, -.40];
+export function helmet(mesh, stripe) {
+  const center = [0, .075, .05], r = [.092, .108, .103];
+  const at = (phi, a, shell = 0) => add(center, [(r[0] + shell) * Math.sin(phi) * Math.cos(a),
+    -(r[1] + shell) * Math.cos(phi), (r[2] + shell) * Math.sin(phi) * Math.sin(a)]);
+  mesh.grid(Array.from({ length: 9 }, (_, row) => Array.from({ length: 21 }, (_, k) => at(Math.PI * row / 8, k / 20 * Math.PI * 2))),
+    "#d9d5c8", MAT.PAINT);
+  // Centre stripe from the brow over the crown to the nape.
+  mesh.grid(Array.from({ length: 14 }, (_, i) => {
+    const t = Math.PI * (.65 + .9 * i / 13), squeeze = Math.sqrt(1 - (.024 / r[0]) ** 2);
+    return [-.024, .024].map(x => {
+      const p = add(center, [x, -r[1] * Math.cos(t) * squeeze, r[2] * Math.sin(t) * squeeze]);
+      return add(p, scale(unit(sub(p, center)), .0025));
+    });
+  }), stripe, MAT.PAINT);
+  const visor = [1.35, 1.50, 1.68, 1.88, 1.96].map(phi => Array.from({ length: 17 }, (_, i) => {
+    const u = i / 16;
+    return at(phi - .095 * Math.sin(u * Math.PI), Math.PI / 2 + (u - .5) * 2.68, .0035);
+  }));
+  mesh.grid(visor, "#20292a", MAT.LENS);
+  for (const s of [-1, 1]) mesh.tube(add(center, [s * .089, .018, .021]), add(center, [s * .096, .018, .021]), .011, "#6a6b65", MAT.METAL, 12);
+  // Intercom lead out of the chin bar.
+  mesh.tube(add(center, [.03, -.10, .05]), add(center, [.05, -.16, -.02]), .004, "#111", MAT.RUBBER, 5);
+}
+
+// Pace-note book held open in both hands, pages towards the co-driver's face.
+function notes(mesh, cx) {
+  const c = [cx, .285, -.135], right = [1, 0, 0], up = unit([0, .62, .78]), face = unit(cross(up, right));
+  const page = (u, v, lift = 0) => add(add(add(c, scale(right, u)), scale(up, v)), scale(face, lift));
+  mesh.quad(page(-.155, -.105, -.006), page(.155, -.105, -.006), page(.155, .105, -.006), page(-.155, .105, -.006),
+    "#4b1f1a", MAT.LEATHER, face);
+  for (const s of [-1, 1]) {
+    const edge = s * .148;
+    mesh.quad(page(0, -.1), page(edge, -.1, .012), page(edge, .1, .012), page(0, .1), "#e9e5d9", MAT.DIFFUSE, face);
+    let seed = s > 0 ? 7 : 3;
+    for (let line = 0; line < 9; line++) {
+      const v = .082 - line * .02, length = .04 + ((seed = seed * 16807 % 2147483647) % 1000) / 1000 * .085;
+      const from = s * .014, to = s * (.014 + length);
+      const lift = u => .001 + .012 * Math.abs(u) / .148;
+      mesh.quad(page(from, v - .0017, lift(from)), page(to, v - .0017, lift(to)), page(to, v + .0017, lift(to)),
+        page(from, v + .0017, lift(from)), "#28303c", MAT.DECAL, face);
+    }
+  }
+  for (let i = 0; i < 9; i++) mesh.tube(page(0, -.09 + i * .0225, .004), page(0, -.083 + i * .0225, .004), .005, "#9a9a92", MAT.METAL, 6);
+  // Gloved hands at the bottom corners of the book.
+  for (const s of [-1, 1]) mesh.ellipsoid(page(s * .12, -.085, .02), [.045, .028, .05], 6, 10, s, "#232527", MAT.LEATHER);
+}
+
+function coDriverArms(mesh, cx) {
+  for (const s of [-1, 1]) {
+    const shoulder = [cx + s * .175, .535, -.39], elbow = [cx + s * .205, .30, -.325];
+    const wrist = add([cx + s * .12, .235, -.155], [0, 0, 0]);
+    mesh.ellipsoid(shoulder, [.05, .05, .05], 6, 10, 1, SUIT, MAT.LEATHER);
+    mesh.tube(shoulder, elbow, .05, SUIT, MAT.LEATHER, 10, .043);
+    mesh.ellipsoid(elbow, [.046, .046, .046], 6, 10, 1, SUIT, MAT.LEATHER);
+    mesh.tube(elbow, wrist, .043, SUIT, MAT.LEATHER, 10, .034);
+  }
+}
+
+// Seats, harnesses and the crew's bodies (helmets are drawn separately so they can move).
+// crew: false for the parked inspection car.
+export function cabin(mesh, crew = true, level = "high") {
+  for (const s of [-1, 1]) seat(mesh, s * CREW_X, level);
+  if (!crew) return;
+  for (const s of [-1, 1]) {
+    const cx = s * CREW_X;
+    torso(mesh, cx, level);
+    if (level !== "low") {
+      legs(mesh, cx, s < 0 ? [.10, -.16, .30] : [.09, -.19, .36]);
+      hans(mesh, cx);
+    }
+    harness(mesh, cx, level);
+  }
+  if (level !== "low") {
+    coDriverArms(mesh, CREW_X);
+    notes(mesh, CREW_X);
   }
 }

@@ -147,7 +147,7 @@ screenshots from fixed stations in `docs/shots/<milestone>/`, STATUS.md updated,
 - If size gets tight: a build-time GLSL/JS whitespace and identifier minifier (own code, no deps).
 - Final docs, credits, v2.0 tag.
 
-### M10 — Rally kit: everything an enthusiast expects to see *(go-ahead 2026-11-25: "1980s with some retrofits", order mine; M10a cage done)*
+### M10 — Rally kit: everything an enthusiast expects to see *(go-ahead 2026-11-25: "1980s with some retrofits", order mine; M10a cage, M10b seats + crew done)*
 
 **Why:** an audit of close-up renders (cockpit, side window, rear window, top, wheel, underside)
 found the outside mostly complete. The inside is a road car with one passenger. There is no
