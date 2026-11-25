@@ -317,6 +317,22 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b
   geometric lateral, so the isoline follows triangle diagonals. Not fixed yet.
   Cold start now 4.95-4.99 s (budget 5 s): the next shader addition must pay for itself.
 
+- **2026-11-25 (leftovers, "keep doing it")** — Road edge (`c52afe1`): bank slush and edge-line
+  wear now sampled in road space (vec2(roadS, |roadLat| + y), rotated), so no more vertical teeth
+  on steep bank faces or torn line chunks. Stone pines (`4d42b2c`): tuft tile rebuilt as needle
+  brushes; silhouette tiles no longer modulate coverage with a diagonal sine (it became hatching
+  under the hashed alpha test up close); near cores narrower and shaded as the crown's inside.
+  Roadside stones (`5fa1289`): roadside() props were seated on the analytic terrain() and had been
+  buried since the GPU ground; now on max(bank, baked ground), using rocks.js blocks.
+  **Cold-start findings** (`cbfde3a` trimmed 6 noise calls): main mesh shader links in ~1.9 s of
+  ~3.9 s total. Ablation (constant-false branch, `shader-cost.py time`): road branch -780 ms
+  (road-space part -550), reflective car materials -350, snow bank -290, car grime -270, marks
+  -180, paint line -180, wet -150. **Splitting the shader into a road variant made cold start
+  worse** (+0.36 s): on this machine link times add up serially despite KHR_parallel_shader_compile,
+  so only shrinking the sum helps. Each inlined noise21 costs roughly 30-40 ms of link.
+  Vista-only artifacts left: dark spikes where cliffs meet the flat snowfield and snow cones at a
+  spire's foot (coarse far-terrain tessellation; not visible from the road).
+
 ## NEXT STEPS
 1. Start the server (from the project folder): `node tools/build.mjs; node tools/serve.mjs`
    → http://127.0.0.1:4173/first-light-rally/ (add `?qa` for the QA API).
@@ -329,9 +345,8 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b
    with `audio-trace.mjs --flat` + audio-lab, sent 2026-11-25); treat as good until then.
    Post-2.0 extras are done (snow sound, ruts, roost, spindrift, beams, glass grime, steep-face
    snow, crew seams/visor; see the session log). **Cold start is 4.95-4.99 s against a 5 s budget**:
-   measure `load-time.py` x3 after any shader change. Remaining leftovers: the plough-bank slush
-   teeth and the chunky edge-line wear (diagnosed in the log, not shadows); tyre sidewall
-   lettering outside inspection. Car views (also `aim`/`from` car-local, e.g.
+   measure `load-time.py` x3 after any shader change (variance ±0.05 s). Remaining leftovers:
+   tyre sidewall lettering outside inspection; vista-only far-terrain spikes (see log). Car views (also `aim`/`from` car-local, e.g.
    `{"s":200,"view":"trackside","from":[-1.9,-0.2,1.9],"aim":[-0.85,-0.25,1.24],"fov":0.45}` = left
    front wheel): `--view 'front34={"s":200,"view":"trackside","at":205.5,"side":-3.2,"height":0.9,"fov":0.55}'`,
    side (at 200.3, side -5.5, h .85, fov .5), rear34 (at 195, side 2.8), lamp (at 203.2, side -1.2,
@@ -339,9 +354,8 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b
    M5 leftovers if wanted: snow/slush ruts off the
    asphalt (marks.js skips `surface === 'snow'`; the visual bank deviates from physics height by
    the ±0.18 m shoulder noise, so ruts need the visual height), wet SSR, static marks from earlier
-   cars at hairpins. Older leftovers: old `roadside()` boulders/grass tufts, signs; stone-pine tufts
-   papery up close; snow-cone teeth at wall feet in `vista` (likely the same roadLat cause as the
-   bank teeth); trees only inside the 1344 m road area.
+   cars at hairpins. Older leftovers: roadside grass tufts (now seated, rarely visible); trees only
+   inside the 1344 m road area.
    Look-dev with marks: `lookdev.py OUT --marks dry` (lays a fixed-step run's marks first);
    `node tools/qa-marks.mjs` lists where a line would lay them.
 5. Optional M2 polish: mist light shafts, crisper/warmer clouds, probe 256².
