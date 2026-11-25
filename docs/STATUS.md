@@ -333,6 +333,13 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b
   Vista-only artifacts left: dark spikes where cliffs meet the flat snowfield and snow cones at a
   spire's foot (coarse far-terrain tessellation; not visible from the road).
 
+- **2026-11-25 (sun + clouds)** — , : the sun disc burned through thick cumulus as a
+  white dot (the march kept its 1% early-out transmittance; disc radiance ~3500). Cores now opaque.
+  Cloud lighting: deep multiple-scattering term (; sunlit faces were ~4x
+  too dark so ambient made clouds flat grey), Beer-powder away from the sun, sky occlusion from
+  coverage x remaining depth above (dark bases), erosion 0.42+0.2h, density 2.2. GPU unchanged.
+  A third inlined density() call cost ~0.08 s cold start; avoid extra density calls in the march.
+
 ## NEXT STEPS
 1. Start the server (from the project folder): `node tools/build.mjs; node tools/serve.mjs`
    → http://127.0.0.1:4173/first-light-rally/ (add `?qa` for the QA API).
