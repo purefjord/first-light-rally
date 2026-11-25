@@ -120,7 +120,7 @@ screenshots from fixed stations in `docs/shots/<milestone>/`, STATUS.md updated,
 - Wet road: **screen-space reflections** (TAA-resolved) + the existing planar car reflection.
 - Dynamic **tyre marks** and slush tracks laid by the car during the run (and replay).
 
-### M6 — The car (hero object)
+### M6 — The car (hero object) *(started 2026-11-25: M6a grime by stage distance, M6b headlamps/trim)*
 - Raise tessellation of the analytic surfaces with distance LOD (the parametric approach
   allows this); panel gaps, proper lamp internals (reflector bowls, fluted lenses), tyre sidewall
   lettering and tread geometry, drilled discs that **glow under heavy braking**.

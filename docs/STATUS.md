@@ -1,8 +1,8 @@
 # Status
 
-**State (2026-11-25, late): M0–M4 done; M5 road mostly done (M5a asphalt/banks, M5b tyre marks,
-M5c guide posts); open in M5: wet SSR (deferred), snow ruts. Next: M6 car, or user feedback.**
-579 KB / 1,400 KB. Tests green (qa-sim, qa-dynamics, node --test 10/10, qa-production),
+**State (2026-11-25, late): M0–M4 done; M5 road mostly done (asphalt/banks, tyre marks, guide
+posts); M6 car started (M6a grime, M6b headlamps/trim). Next: rest of M6, or user feedback.**
+583 KB / 1,400 KB. Tests green (qa-sim, qa-dynamics, node --test 10/10, qa-production),
 run times bit-identical (1:52.993 / 1:53.736 / 1:53.636). Whole frame 4.7 ms GPU median
 (p95 5.3) at 1080p on the Arc B580 (headless runs vary ±0.5 ms). Page ready ~4.7 s (was 2.55 s before M3: ~1.1 s shader compile, ~0.4 s trees +
 rocks, ~0.45 s terrain bake) — close to the 5 s budget; M9 must claw it back (parallel compile).
@@ -49,6 +49,12 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b
   M5b: `src/marks.js` tyre marks from physics slip (thresholds just under the tyre peaks: QA line
   lays faint launch/braking marks, a slide lays black ones), ring of 16k segments, MAT.MARK 21.
   M5c: moulded guide posts + round snow poles. Wet SSR deferred (low payoff on a 100 m patch).
+- **2026-11-25 (later)** — User said "continue" again (still no verdict). M6a: car grime
+  (`carGrimeMask` in renderer.js, `carFrame` uniform = origin + amount; `carGrime(pose)` is a
+  function of stage distance only, so replays/photos are deterministic). M6b: headlamp bowls
+  silvered paraboloids (MAT.MIRROR), clear lens; leather/rubber/tyre grain is smooth noise (the
+  hashed grain was the blocky camo on all black trim). Car close-up views used for M6 are listed
+  under NEXT STEPS.
 
 ## NEXT STEPS
 1. Start the server (from the project folder): `node tools/build.mjs; node tools/serve.mjs`
@@ -58,7 +64,13 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b
    then read `<out>/sheet.jpg`.
 3. **Ask for a verdict on the trees (commit `41c339a`) and the M5 road** — neither judged by the
    user yet. Fix anything they flag first.
-4. **M6 car** (PLAN.md) is the next milestone. M5 leftovers if wanted: snow/slush ruts off the
+4. **M6 car** continues (PLAN.md). Seen in close-ups but not done: paint orange peel reads a bit
+   hammered at ~1 m; fog lamps are flat cream discs; rims are flat ivory paint; tyre sidewall
+   detail only in inspection; glowing discs need a brake-temperature state (none in physics yet);
+   cockpit pass. Car views: `--view 'front34={"s":200,"view":"trackside","at":205.5,"side":-3.2,"height":0.9,"fov":0.55}'`,
+   side (at 200.3, side -5.5, h .85, fov .5), rear34 (at 195, side 2.8), lamp (at 203.2, side -1.2,
+   h .65, fov .22), wheel (at 201.6, side -2.3, h .45, fov .32); s=2900 shows end-of-stage grime.
+   M5 leftovers if wanted: snow/slush ruts off the
    asphalt (marks.js skips `surface === 'snow'`; the visual bank deviates from physics height by
    the ±0.18 m shoulder noise, so ruts need the visual height), wet SSR, static marks from earlier
    cars at hairpins. Older leftovers: old `roadside()` boulders/grass tufts, signs; stone-pine tufts
