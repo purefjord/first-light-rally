@@ -1264,14 +1264,16 @@ void main() {
         // Ploughed bank: a toe of grey slush and grit against the asphalt,
         // traffic spray thinning up the face, clean snow on the crest.
         float outside = abs(roadLat) - 4.4;
-        vec2 w = world.xz;
+        // Noise in road space (along the stage, across + up the bank): world xz smears into
+        // vertical teeth on the steep faces under the rails.
+        vec2 w = mat2(0.8, -0.6, 0.6, 0.8) * vec2(roadS, (abs(roadLat) + world.y) * 1.6);
         float toe = 0.34 + 0.24 * noise21(w * 0.7) + 0.1 * noise21(w * 3.1);
         float slush = 1.0 - smoothstep(toe - 0.14, toe + 0.06, outside);
         float spray = exp(-outside / 0.7) * (0.5 + 0.5 * noise21(w * vec2(1.3, 0.9) + 4.0))
           * (0.7 + 0.3 * noise21(w * 5.3)) * (1.0 - slush);
         base = mix(base, vec3(0.31, 0.295, 0.27), clamp(spray, 0.0, 1.0) * 0.7);
-        float chunks = smoothstep(0.55, 0.7, noise21(w * 3.7 - 1.0) * 0.7 + noise21(w * 11.0) * 0.3)
-          * detailVisibility(w * 3.7);
+        float chunks = smoothstep(0.6, 0.72, noise21(w * 6.1 - 1.0) * 0.65 + noise21(w * 17.0) * 0.35)
+          * detailVisibility(w * 6.1);
         base = mix(base, mix(vec3(0.15, 0.148, 0.143), vec3(0.34, 0.35, 0.36), chunks), slush);
         sparkle *= 1.0 - max(slush, spray * 0.8);
         float roughness = mix(0.62, 0.2, slush * (1.0 - chunks));
@@ -1431,9 +1433,12 @@ void main() {
       // Road paint: chipped down to the asphalt in flakes, thinnest where
       // tyres cut the line, dulled by the same salt haze as the road.
       vec2 w = world.xz;
-      float flakes = noise21(w * 6.3) * 0.55 + noise21(w * 19.0 + 3.0) * 0.45;
-      flakes = mix(0.5, flakes, detailVisibility(w * 19.0));
-      float worn = smoothstep(0.6, 0.66, flakes + (noise21(w * 0.35) - 0.5) * 0.45);
+      // Flakes in road space, stretched along the direction of travel (tyres abrade along the
+      // line) and rotated off the noise lattice; axis-aligned world noise read as torn chunks.
+      vec2 v = mat2(0.8, -0.6, 0.6, 0.8) * vec2(roadS * 0.45, roadLat * 1.6);
+      float flakes = noise21(v * 11.0) * 0.5 + noise21(v * 31.0 + 3.0) * 0.5;
+      flakes = mix(0.5, flakes, detailVisibility(v * 31.0));
+      float worn = smoothstep(0.6, 0.68, flakes + (noise21(w * 0.35) - 0.5) * 0.3);
       float asphalt = 0.1 * (0.84 + 0.28 * noise21(w * vec2(0.037, 0.053) + vec2(5.6, -1.8)));
       base = mix(base, vec3(asphalt, asphalt * 1.03, asphalt * 1.1), worn * 0.85);
       base *= 0.86 + 0.14 * noise21(w * 1.7);
