@@ -4,6 +4,7 @@ const MAX_LIFE = 2.1;
 const WATER = [.77, .84, .89];
 const MIST = [.70, .79, .84];
 const SNOW = [.88, .91, .87];
+const CLUMP = [.80, .83, .84];
 const STEAM = [.84, .86, .88];
 const WIND_X = .48;
 const WIND_Z = -.19;
@@ -54,6 +55,32 @@ function snowPowder(nozzle, r, v, strength) {
   };
 }
 
+// Packed snow torn out by the tread: small dense lumps that arc out and drop fast.
+function snowClump(nozzle, r, v, strength) {
+  return {
+    ...nozzle,
+    vx: nozzle.vx * .9 - nozzle.sin * r * 2 + nozzle.cos * nozzle.side * (.8 + v * 2.8),
+    vy: 1.0 + r * 2.4,
+    vz: nozzle.vz * .9 - nozzle.cos * r * 2 - nozzle.sin * nozzle.side * (.8 + v * 2.8),
+    gravity: 9.8, drag: .7, life: .35 + r * .55, width: .028 + v * .035,
+    swell: .25, opacity: Math.min(.95, .55 + strength * .5), stretch: 1.15, angle: (r - .5) * 3,
+    color: CLUMP
+  };
+}
+
+// The rooster tail behind a driven wheel at speed: powder thrown high that hangs and drifts.
+function roosterTail(nozzle, r, v, strength) {
+  return {
+    ...nozzle,
+    vx: nozzle.vx * .55 + nozzle.cos * nozzle.side * (.3 + v * 1.4),
+    vy: 2.0 + r * 2.6,
+    vz: nozzle.vz * .55 - nozzle.sin * nozzle.side * (.3 + v * 1.4),
+    gravity: 1.3, drag: 2.1, life: 1.0 + r * .9, width: .2 + v * .22,
+    swell: 3.2, opacity: strength * (.12 + v * .1), stretch: 1, angle: (r - .5) * 2,
+    color: SNOW
+  };
+}
+
 export class Spray {
   constructor() {
     this.drops = [];
@@ -91,7 +118,7 @@ export class Spray {
       const pressure = Math.min(1.1, .38 + wheel.load * .62);
       const strength = (snow ? .22 + .35 * scrub : wet) * pressure * (.18 + .80 * pace + .22 * scrub);
       const seed = tick * 59 + index * 35731;
-      if (random(seed) > strength) continue;
+      if (!snow && random(seed) > strength) continue;
       const heading = pose.heading + (wheel.steer || 0);
       const cos = Math.cos(heading);
       const sin = Math.sin(heading);
@@ -109,7 +136,17 @@ export class Spray {
       const r = random(seed + 3);
       const v = random(seed + 4);
       if (snow) {
-        this.drops.push(snowPowder(nozzle, r, v, strength));
+        // A tyre ploughing the shoulder throws a roost, not a few flakes: up to three powder
+        // puffs and a clump per tick, and a rooster tail behind the rear wheels at speed.
+        const roost = Math.min(3, (.6 + 2.4 * pace) * pressure * (.7 + .6 * scrub));
+        for (let k = 0; k < roost; k++) {
+          if (k + 1 > roost && random(seed + 20 + k) > roost - k) break;
+          this.drops.push(snowPowder(nozzle, random(seed + 30 + k), random(seed + 40 + k), strength));
+        }
+        if (random(seed + 11) < .35 + .5 * pace) this.drops.push(snowClump(nozzle, random(seed + 12), random(seed + 13), strength));
+        if (index >= 2 && random(seed + 14) < pace * (.45 + .5 * scrub)) {
+          this.drops.push(roosterTail(nozzle, random(seed + 15), random(seed + 16), strength));
+        }
       } else {
         this.drops.push(waterJet(nozzle, r, v, strength, false));
         if (random(seed + 5) < strength * .74) {
