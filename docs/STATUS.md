@@ -100,6 +100,9 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b
   tail engine before distance attenuation. Measured DRR (engine solo): chase open +11…+17 dB,
   gallery +3 dB; trackside far cars go reverberant (−2…−10 dB), as outdoors. Offline render
   cost went from 19× to 10.6× real time (convolution).
+  M8c: speed laws checked by regression on tyre-only renders: tyre noise rose 22 dB/decade
+  (CPX data: ~30–40) → amplitude ∝ v^1.75, now 33.9 dB/decade; wind made dipole-like (v³
+  amplitude, ~60 dB/decade), same level at 34 m/s.
 
 ## NEXT STEPS
 1. Start the server (from the project folder): `node tools/build.mjs; node tools/serve.mjs`

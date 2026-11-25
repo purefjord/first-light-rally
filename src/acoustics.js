@@ -111,7 +111,8 @@ function wheelAcoustics(wheel, index, car, ear, motion, speed, trackside, cockpi
   const combinedSpeed = Math.hypot(skidSpeed * .85, lateralSpeed);
   const saturation = clamp(((wheel?.slip ?? 0) - .45) / .85);
   const scrub = saturation * clamp((combinedSpeed - .4) / 5.7) ** .78;
-  const roll = asphaltSpeed ** 1.13 * volume * (.86 + .14 * clamp(treadSpeed / 10));
+  // Tyre-road noise rises ~35 dB per decade of speed (CPX measurements): amplitude ~ v^1.75.
+  const roll = asphaltSpeed ** 1.75 * volume * (.86 + .14 * clamp(treadSpeed / 10));
   const doppler = trackside ? loaded.doppler : 1;
   const spin = wheel?.spin ?? 0;
   const ripple = .95 + .05 * Math.cos(spin * 3 + index * .31);
@@ -331,7 +332,7 @@ export class VehicleAcoustics {
         diffGain: clamp(speed / 25) * (.009 + driven * .017 + overrun * .016 + axleWindup * .019) * (cockpit ? 1 : .55),
         abs: rattle * clamp(speed / 12) * (cockpit ? .083 : .039) },
       turbulence: { level: trackside ? .023 - gallery.amount * .013
-        : (cockpit ? .60 : 1) * clamp(speed / 55) ** 1.73 *
+        : (cockpit ? .60 : 1) * 1.84 * clamp(speed / 55) ** 3 * // dipole flow noise: ~60 dB per decade
           (.25 - gallery.amount * .15 + .045 * clamp(Math.abs(sideslip) / 7)),
       cutoff: 420 + speed * 43,
       pan: !trackside ? clamp(-sideslip / 26, -.21, .21) * (1 - gallery.amount * .48) : 0 },

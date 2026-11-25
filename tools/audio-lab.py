@@ -41,6 +41,10 @@ window.renderTrace = async (trace, options) => {
     for (const node of [...audio.tires.map(tire => tire.position), audio.windPan, audio.gearGain,
       audio.diffGain, audio.absGain]) node.disconnect();
   }
+  if (options.solo === 'tires') {
+    for (const node of [audio.tailPan, audio.bayPan, audio.windPan]) node.disconnect();
+    for (const space of audio.spaces) space.room.disconnect();
+  }
   const listener = frame => options.view === 'trackside'
     ? { eye: options.post, rightX: options.right[0], rightZ: options.right[1] }
     : { eye: frame.eye, rightX: frame.rightX, rightZ: frame.rightZ };
@@ -254,7 +258,7 @@ def main():
     parser.add_argument("--seconds", type=float, default=0)
     parser.add_argument("--name", default="")
     parser.add_argument("--legacy", action="store_true", help="render the v1.5 periodic-wave engine")
-    parser.add_argument("--solo", choices=["engine"], help="mute tyres, wind and driveline")
+    parser.add_argument("--solo", choices=["engine", "tires"], help="engine: mute tyres, wind, driveline; tires: tyres only")
     parser.add_argument("--dry", action="store_true", help="no late reverb sends")
     args = parser.parse_args()
     out = Path(args.out)
