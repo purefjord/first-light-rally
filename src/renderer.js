@@ -14,7 +14,7 @@ import { SPRAY_UNIT, foliageAlphaGLSL, foliageDepthFragment, foliageDepthVertex,
 export const MAT = Object.freeze({
   DIFFUSE: 0, ROAD: 1, WET: 2, SNOW: 3, ROCK: 4, METAL: 5, GLASS: 6,
   EMISSIVE: 7, RUBBER: 8, TREE: 9, CONCRETE: 10, DECAL: 11, PAINT: 12,
-  SHADOW: 13, TERRAIN: 14, MIRROR: 15, LENS: 16, LEATHER: 17, TIRE: 18, FOLIAGE: 19, STONE: 20
+  SHADOW: 13, TERRAIN: 14, MIRROR: 15, LENS: 16, LEATHER: 17, TIRE: 18, FOLIAGE: 19, STONE: 20, MARK: 21
 });
 
 const STRIDE = 11;
@@ -1077,6 +1077,17 @@ void main() {
       vec3 glint = specularSun(rippled, view, alphaSquared, vec3(0.020));
       specular += vec3(1.31, 0.86, 0.46) * glint * film * warmLight;
     }
+  } else if (mat == 21) {
+    // Tyre mark (marks.js): colour = (position across the tread, stage
+    // distance, -, opacity). Rubber smears in streaks along the travel, with
+    // ragged soft edges; it is slightly polished.
+    float across = tint.r, along = tint.g;
+    float streak = noise21(vec2(across * 6.0, along * 0.45)) * 0.55 + noise21(vec2(across * 17.0, along * 2.1)) * 0.45;
+    float edge = 1.0 - smoothstep(0.55, 1.0, abs(across * 2.0 - 1.0) + 0.25 * (noise21(vec2(along * 3.0, across)) - 0.5));
+    alpha = tint.a * edge * mix(0.45, 1.0, smoothstep(0.3, 0.7, streak));
+    base = vec3(0.0032, 0.0031, 0.0033);
+    float alphaSquared = filteredAlphaSquared(0.45, normalVariance(geometryNormal));
+    specular += directSunlight() * specularSun(n, view, alphaSquared, vec3(0.04)) * warmLight * 0.6;
   } else if (mat == 20) {
     // Gneiss blocks (rocks.js): mottled tone projected on the planes the face
     // looks along, faint dipping strata, and snow lying on the top faces.
@@ -1557,6 +1568,26 @@ export class Renderer {
     this.meshAttributes();
     gl.bindVertexArray(null);
     return { vao, buffer, count: vertices.length / STRIDE, ...bounds(vertices) };
+  }
+
+  // A mesh whose vertices are rewritten in place (tyre marks). Bounds are set
+  // by the owner; `count` grows as vertices are written.
+  dynamicMesh(floats) {
+    const { gl } = this;
+    const vao = gl.createVertexArray();
+    const buffer = gl.createBuffer();
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, floats * 4, gl.DYNAMIC_DRAW);
+    this.meshAttributes();
+    gl.bindVertexArray(null);
+    return { vao, buffer, count: 0, center: [0, 0, 0], halfSize: [0, 0, 0], radius: 0 };
+  }
+
+  writeDynamic(mesh, data, firstFloat, floatCount) {
+    const { gl } = this;
+    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffer);
+    gl.bufferSubData(gl.ARRAY_BUFFER, firstFloat * 4, data, firstFloat, floatCount);
   }
 
   meshAttributes() {

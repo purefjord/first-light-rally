@@ -104,6 +104,7 @@ def run(page, out, args):
         return
     wait_phase(page, "finish", 200000)
     page.wait_for_timeout(1200)
+    print(json.dumps({"marks": page.evaluate("window.__firstLight.marks?.() ?? null")}), flush=True)
     page.screenshot(path=str(out / "40-finish.png"))
     page.locator("#watch").click()
     wait_phase(page, "replay")

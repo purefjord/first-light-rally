@@ -13,6 +13,7 @@ import {
   REPLAY_HZ, Tape, checkGate, copyPose, formatTime, interpolatePose, newAttempt, readBest, recoveryDistance, writeBest
 } from './run.js';
 import { Spray } from './spray.js';
+import { TyreMarks } from './marks.js';
 
 const byId = id => document.getElementById(id);
 const viewIds = ['gate', 'inspection', 'hud', 'paused', 'settings', 'finish', 'replay'];
@@ -52,6 +53,7 @@ function initialize() {
   const audio = new RallyAudio();
   const rumble = new ControllerRumble();
   const spray = new Spray();
+  const marks = new TyreMarks(renderer);
   const car = createCar(-5);
   const keys = new Set();
   const intervals = [];
@@ -195,6 +197,7 @@ function initialize() {
     resetCar(car, -5);
     cameras.reset();
     spray.clear();
+    marks.clear();
     previous = copyPose(car);
     displayed = previous;
     attempt = newAttempt();
@@ -222,6 +225,7 @@ function initialize() {
     resetCar(car, -5);
     cameras.reset();
     spray.clear();
+    marks.clear();
     previous = copyPose(car);
     displayed = previous;
     enter('gate');
@@ -245,6 +249,7 @@ function initialize() {
     previous = copyPose(car);
     displayed = previous;
     spray.clear();
+    marks.clear();
     keys.clear();
     inspection.select('exterior');
     enter('inspection');
@@ -287,6 +292,7 @@ function initialize() {
     resetCar(car, recoveryDistance(car, attempt));
     cameras.reset();
     spray.clear(clock);
+    marks.lift();
     previous = copyPose(car);
     displayed = previous;
     ui['attempt-status'].textContent = 'RECOVERED · RECORD INELIGIBLE';
@@ -341,6 +347,7 @@ function initialize() {
     ui['replay-camera'].textContent = 'DIRECTOR';
     cameras.reset();
     spray.clear();
+    marks.clear();
     chapterButtons = chapterTimes.map((time, index) => {
       const control = document.createElement('button');
       control.type = 'button';
@@ -359,6 +366,7 @@ function initialize() {
     replayPose = tape.at(replayTime);
     cameras.reset();
     spray.seek(tape, replayTime);
+    marks.seek(tape, replayTime);
   }
 
   function toggleReplay() {
@@ -394,6 +402,7 @@ function initialize() {
   function exitReplay() {
     cameras.reset();
     spray.clear(clock);
+    marks.seek(tape, tape.duration);
     enter('finish');
   }
 
@@ -612,6 +621,7 @@ function initialize() {
     if (steps % replayInterval === 0) {
       tape.push(car, clock);
       spray.update(car, clock);
+      marks.update(car, clock);
     }
     const nextChapter = REPLAY_CHAPTERS[chapterTimes.length];
     if (nextChapter && car.s >= nextChapter.at) chapterTimes.push(clock);
@@ -693,6 +703,7 @@ function initialize() {
         replayTime = Math.min(tape.duration, replayTime + dt);
         replayPose = tape.at(replayTime);
         spray.update(replayPose, replayTime, tape);
+        marks.update(replayPose, replayTime, tape);
         if (replayTime >= tape.duration) replayPaused = true;
       }
       ui['replay-seek'].value = replayTime;
@@ -743,7 +754,7 @@ function initialize() {
       scene.fov + '|' + ui.world.clientWidth + 'x' + ui.world.clientHeight : '';
     if (!still || needsRedraw || cameraKey !== stationaryFrame) {
       const drawables = model.drawables(pose, Boolean(scene.cockpit), scene);
-      renderer.render(scene, [...environment, ...drawables, ...carShadow.drawables(pose, scene)], spray.points());
+      renderer.render(scene, [...environment, ...marks.drawables(), ...drawables, ...carShadow.drawables(pose, scene)], spray.points());
       stationaryFrame = cameraKey;
       needsRedraw = false;
     }
@@ -894,7 +905,18 @@ function initialize() {
         return Array.from({ length: Math.min(frameCapacity, frameIndex) }, (_, index) => intervals[(consecutive + index) % frameCapacity]);
       },
       clearFrameTimes: () => { frameIndex = 0; intervals.length = 0; },
-      photo, photoFrames: () => photoFrames,
+      photo, photoFrames: () => photoFrames, marks: () => marks.stats(),
+      // Look-dev: lay a whole fixed-step run's tyre marks with the given driver.
+      simulateMarks: driver => {
+        const ghost = createCar(-5);
+        marks.clear();
+        for (let i = 0; i < 240 / STEP && ghost.s < COURSE_LENGTH; i++) {
+          stepCar(ghost, driver(ghost), STEP);
+          if (i % 2) marks.update(copyPose(ghost), (i + 1) * STEP);
+        }
+        needsRedraw = true;
+        return marks.stats();
+      },
       post: settings => (renderer.post ? Object.assign(renderer.post.settings, settings ?? {}) : null),
       atmosphere: (name, x, y) => renderer.atmosphere?.probe(name, x, y) ?? null,
       clouds: settings => (renderer.clouds ? Object.assign(renderer.clouds, settings ?? {}) && { coverage: renderer.clouds.coverage, density: renderer.clouds.density } : null),

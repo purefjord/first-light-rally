@@ -52,6 +52,7 @@ def main():
     ap.add_argument("--clouds", default="", help='JSON cloud settings, e.g. {"coverage":0.8}')
     ap.add_argument("--debug", type=lambda s: [int(v) for v in s.split(",")], default=[],
                     help="also capture debug views: 1 motion, 2 AO, 3 probe panorama, 4 probe mip 3")
+    ap.add_argument("--marks", default="", help="lay a fixed-step QA run's tyre marks first (dry/wet/wide)")
     ap.add_argument("--view", action="append", default=[],
                     help='ad-hoc station NAME=JSON photo params (repeatable); with only --view, '
                          'no built-in stations run, e.g. --view tree=\'{"s":1500,"eye":[0,1,0],"target":[1,1,0]}\'')
@@ -69,9 +70,18 @@ def main():
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.on("console", lambda m: m.type == "error" and "favicon" not in m.text and "404" not in m.text and errors.append(m.text))
+        if args.marks:
+            root = Path(__file__).resolve().parent.parent
+            course = (root / "src/course.js").read_text(encoding="utf-8").replace("export ", "")
+            driver = (root / "tools/qa-driver.mjs").read_text(encoding="utf-8").replace("export ", "")
+            # The driver redeclares helpers that course.js also defines: own block.
+            page.add_init_script("(() => {\n" + course + "\n{\n" + driver +
+                                 "\nwindow.__qaDrive = (car, line) => drive(car, line, sample);\n}\n})();")
         page.goto(args.url)
         page.wait_for_function("window.__firstLight?.snapshot().phase === 'gate'", timeout=30000)
         print(json.dumps(page.evaluate("window.__firstLight.renderer()")), flush=True)
+        if args.marks:
+            print("marks:", json.dumps(page.evaluate("l => window.__firstLight.simulateMarks(car => window.__qaDrive(car, l))", args.marks)), flush=True)
         if args.post:
             print("post:", json.dumps(page.evaluate("s => window.__firstLight.post(s)", json.loads(args.post))), flush=True)
         if args.clouds:
