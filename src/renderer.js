@@ -571,14 +571,16 @@ vec3 coatTexture(vec3 n, float distanceToEye, out float polish) {
   polish = 0.0;
   if (detailControl.x < 0.015) return n;
   // Orange peel broadens the clear reflection locally instead of stippling the paint color.
-  vec2 coordinate = local.xz * 101.0 + local.y * vec2(39.0, 57.0);
+  // Planar projection picked by the facing axis, so side panels are not stretched.
+  vec3 facing = abs(n);
+  vec2 coordinate = (facing.x > 0.6 ? local.zy : facing.y > 0.6 ? local.xz : local.xy) * 150.0;
   float footprint = detailVisibility(coordinate);
   float strength = footprint * (1.0 - smoothstep(2.8, 9.5, distanceToEye)) * detailControl.x;
   if (strength < 0.002) return n;
   vec3 grain = heightField(coordinate);
   vec3 slope = vec3(grain.y, 0.49 * grain.x - 0.245, grain.z);
   polish = strength * (grain.x - 0.5) * 0.023;
-  return normalize(n - (slope - n * dot(slope, n)) * strength * 0.021);
+  return normalize(n - (slope - n * dot(slope, n)) * strength * 0.012);
 }
 #endif
 `;
@@ -907,7 +909,9 @@ float carGrimeMask(out vec3 albedo) {
   float upward = smoothstep(0.35, 0.8, dot(normalize(norm), u));
   float mask = max(low, max(fan * sideFace * (1.0 - upward), tail * 0.85));
   // Spray streaks run back along the flank; droplets speckle the edges.
-  vec2 streakAt = vec2(q.z * 2.6, q.y * 17.0) + q.x * 3.0;
+  // Streaks run back along the flank, sloping slightly down; sheared off the lattice.
+  vec2 streakAt = attached ? vec2(q.z * 2.6, q.y * 17.0) + q.x * 3.0
+    : vec2(p.z * 2.6 + p.y * 0.7, p.y * 17.0 + p.z * 0.9) + p.x * 3.0;
   float streak = noise21(streakAt) * 0.6 + noise21(streakAt * vec2(2.7, 1.9) + 4.0) * 0.4;
   float speck = noise21(q.zy * 41.0 + q.x * 7.0);
   streak = mix(0.5, streak, detailVisibility(streakAt * 2.0));
