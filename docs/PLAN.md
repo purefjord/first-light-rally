@@ -108,7 +108,13 @@ screenshots from fixed stations in `docs/shots/<milestone>/`, STATUS.md updated,
   poles, signs with retroreflection, gallery concrete with formwork, staining, rust streaks and
   icicles, snow fence.
 
-### M5 — Road
+### M5 — Road *(mostly done 2026-11-25: M5a asphalt + banks, M5b tyre marks, M5c guide posts)*
+- Done as: road-space shading (lateral offset + stage distance carried in vertex colour) for
+  wheel tracks, salt haze, edge slush, sealed transverse cracks, centre seam, repair patches,
+  chipped paint, low-sun glare; bank toe slush + spray; rubber marks from the physics slip.
+  Blade ridges were tried and dropped (they read as dunes under the grazing sun).
+  Open: wet-road SSR (deferred: the 100 m wet patch already has the probe + planar car
+  reflection), slush/snow ruts off the asphalt.
 - Asphalt shading: aggregate, crack sealant, patch repairs, polished wheel tracks, worn paint
   with chipped edges, salt and slush at the edges, ploughed snowbanks with blade ridges.
 - Wet road: **screen-space reflections** (TAA-resolved) + the existing planar car reflection.

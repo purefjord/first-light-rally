@@ -1,11 +1,12 @@
 # Status
 
-**State (2026-11-25, handoff): M0–M4 done (M3 terrain, M4 treeline/rocks/props); M5 (road) next.**
-560 KB / 1,400 KB. Tests green at handoff (qa-sim, qa-dynamics, node --test 10/10, qa-production),
-run times bit-identical (1:52.993 / 1:53.736 / 1:53.636). Whole frame 4.3–4.8 ms GPU median
-(p95 ~6–7) at 1080p on the Arc B580 (headless runs vary ±0.5 ms). Page ready ~4.7 s (was 2.55 s before M3: ~1.1 s shader compile, ~0.4 s trees +
+**State (2026-11-25, late): M0–M4 done; M5 road mostly done (M5a asphalt/banks, M5b tyre marks,
+M5c guide posts); open in M5: wet SSR (deferred), snow ruts. Next: M6 car, or user feedback.**
+579 KB / 1,400 KB. Tests green (qa-sim, qa-dynamics, node --test 10/10, qa-production),
+run times bit-identical (1:52.993 / 1:53.736 / 1:53.636). Whole frame 4.7 ms GPU median
+(p95 5.3) at 1080p on the Arc B580 (headless runs vary ±0.5 ms). Page ready ~4.7 s (was 2.55 s before M3: ~1.1 s shader compile, ~0.4 s trees +
 rocks, ~0.45 s terrain bake) — close to the 5 s budget; M9 must claw it back (parallel compile).
-Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c}/` (m2 = before M3).
+Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b,m5c}/` (m2 = before M3).
 
 ## Session log
 - **2026-11-24** — Took ownership of v1.5 (Codex build) from Downloads; git baseline `e1ef7b2`.
@@ -37,6 +38,17 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c}/` (m2 
   clearly see the sheets". Fix: near trees get a core of 3 crossed silhouette cards (closes the
   whorl gaps, hides the trunk), no leader cards (they read as a green leaf), upper boughs shorter
   and 7 narrower cards per whorl; stone-pine tufts split into two smaller clusters per branch.
+- **2026-11-25 (late)** — User said "continue" (no tree verdict yet). M5a: road-space shading —
+  pavement/shoulder/paint/repair vertices carry `alpha = 100 + lateral offset`, `blue = s`
+  (`lane()` in environment.js; shaders rebuild blue as 2g − r). Asphalt: damp polished wheel
+  tracks, salt haze, edge slush + lumps, transverse sealed cracks every ~6.5 m cell, centre seam,
+  lane-wide repair patches, roughness-aware Fresnel (`roughFresnel`) + sun specular scaled by
+  dampness (dry asphalt glare was washing the road out). Banks: grey slush toe, spray thinning up
+  the face; shoulder levels densified (17) with *monotonic* jitter (crossed levels folded into dark
+  stripes). Paint chipped. Blade ridges tried twice and removed (dunes under a grazing sun).
+  M5b: `src/marks.js` tyre marks from physics slip (thresholds just under the tyre peaks: QA line
+  lays faint launch/braking marks, a slide lays black ones), ring of 16k segments, MAT.MARK 21.
+  M5c: moulded guide posts + round snow poles. Wet SSR deferred (low payoff on a 100 m patch).
 
 ## NEXT STEPS
 1. Start the server (from the project folder): `node tools/build.mjs; node tools/serve.mjs`
@@ -44,17 +56,16 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c}/` (m2 
 2. Baseline frames before touching anything:
    `uv run --with playwright --with pillow python tools/lookdev.py <scratchpad>/look-before`
    then read `<out>/sheet.jpg`.
-3. **Ask how the tree fix looked** — the user drove the build with the silhouette-core trees
-   (commit `41c339a`) right before this handoff; no reply yet. Their only feedback so far is the
-   tree-sheet complaint (now fixed). If they flag more, fix that before starting M5.
-4. **M5 road** (PLAN.md): asphalt wear/patches/sealant/worn paint, slush and salt at the edges,
-   *ploughed snowbanks* replacing the faceted MAT.SNOW shoulder bands (`shoulder()` in
-   environment.js — the most visible remaining eyesore next to the road), wet-road SSR, tyre marks.
-   Leftovers, not blocking: old box delineator posts and snow poles (`reflector()`), old
-   `roadside()` boulders/grass tufts, signs; stone-pine tufts read a bit papery up close; snow on
-   steep faces a bit blotchy; snow-cone teeth at wall feet in `vista`; trees only inside the
-   1344 m road area; shadow-map stair steps on the road edge (pre-existing); GPU went 3.9 → 4.8 ms
-   over M4 (check per-pass if it matters).
+3. **Ask for a verdict on the trees (commit `41c339a`) and the M5 road** — neither judged by the
+   user yet. Fix anything they flag first.
+4. **M6 car** (PLAN.md) is the next milestone. M5 leftovers if wanted: snow/slush ruts off the
+   asphalt (marks.js skips `surface === 'snow'`; the visual bank deviates from physics height by
+   the ±0.18 m shoulder noise, so ruts need the visual height), wet SSR, static marks from earlier
+   cars at hairpins. Older leftovers: old `roadside()` boulders/grass tufts, signs; stone-pine tufts
+   papery up close; snow on steep faces blotchy; snow-cone teeth at wall feet in `vista`; trees only
+   inside the 1344 m road area; shadow-map stair steps on the road edge (pre-existing).
+   Look-dev with marks: `lookdev.py OUT --marks dry` (lays a fixed-step run's marks first);
+   `node tools/qa-marks.mjs` lists where a line would lay them.
 5. Optional M2 polish: mist light shafts, crisper/warmer clouds, probe 256².
 6. Every milestone: tests (commands below), lookdev before/after → `docs/shots/<m>/`, update this
    file, commit.
@@ -100,6 +111,11 @@ Perf: `uv run --with playwright python tools/shots.py <out> --skip-intro --stop 
   Material (`terrainFieldsGLSL`): cubic B-spline normals up close (bilinear gradients crease on the
   texel grid), mip normals further out; noise projected on the planes the surface faces.
   Shoulders stop at 11.2 m (`BANK_EDGE`) on the baked ground; the GPU terrain takes over beyond.
+- **M5 road:** `lane()`/`laneBand()` (environment.js) write road coordinates into vertex colour;
+  `shoulder()` has 17 lateral levels; road shading in the `mat == 1 && roadSpace` block, bank in
+  the `mat == 3` `roadSpace` block, paint in `mat == 11`. `src/marks.js` (`TyreMarks`: `update`,
+  `seek`, `lift`, `drawables`) wired in main.js next to every `spray` call; renderer
+  `dynamicMesh()`/`writeDynamic()`. Guide posts: `moulded()` + `reflector()` in environment.js.
 - **Texture units:** 0 shadow, 1 wet mirror, 2 material detail, 3 car generator, 4 AO, 5–9 post
   (5 also cloud result during sky draw; 9 also 3D detail noise), 10–13 atmosphere LUTs,
   14 probe cube, 15 3D shape noise (+ scratch 2D during the terrain bake), 16 terrain height,
@@ -122,6 +138,13 @@ Perf: `uv run --with playwright python tools/shots.py <out> --skip-intro --stop 
   silhouette core; far trees need the horizontal crown card (seen from above).
 - Placement / geometry random streams: adding a `random()` call reshuffles every later tree/rock
   shape — expected, but it changes all before/after frames.
+- Vertex alpha is free on opaque meshes (no blending); road-space meshes use it (> 50 = road
+  space). Anything that reads `tint` must rebuild the colour (`tintColor`); the distant/probe
+  shader does too. Transparent meshes are skipped by the shadow, probe and reflection passes.
+- GLSL ES 3.00 reserves `patch`, `sample`, `filter`, `input`/`output` — a local named `patch`
+  fails to compile. Don't shadow the `pixel` output either.
+- Plain Schlick on rough surfaces mirrors the sky at grazing angles: use `roughFresnel`.
+- In lookdev init scripts, wrap qa-driver.mjs in its own `{ }` block (it redeclares course helpers).
 - The dev server on :4173 may already be running from an earlier session (EADDRINUSE on start is
   harmless). The user plays it via `Start-Process "http://127.0.0.1:4173/first-light-rally/"`.
 
