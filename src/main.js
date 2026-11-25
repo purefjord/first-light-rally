@@ -71,6 +71,15 @@ function initialize() {
   let previous = copyPose(car);
   let displayed = previous;
   let replayPose = null;
+  // Rotor temperature for the glow, render-side only (0 cold .. 1 bright orange):
+  // heated by braking power per unit mass, cooled faster the hotter it runs.
+  let brakeHeat = 0;
+  function heatBrakes(pose, dt) {
+    const power = Math.max(0, -(pose.forwardAcceleration ?? 0)) * Math.abs(pose.forwardSpeed ?? pose.speed ?? 0)
+      * Math.min(1, (pose.brake ?? 0) * 1.4);
+    brakeHeat += dt * (power * .0055 - brakeHeat * (.35 + brakeHeat) / 5);
+    brakeHeat = Math.max(0, Math.min(1, brakeHeat));
+  }
   let replayTime = 0;
   let replayPaused = false;
   let showTelemetry = false;
@@ -198,6 +207,7 @@ function initialize() {
     cameras.reset();
     spray.clear();
     marks.clear();
+    brakeHeat = 0;
     previous = copyPose(car);
     displayed = previous;
     attempt = newAttempt();
@@ -226,6 +236,7 @@ function initialize() {
     cameras.reset();
     spray.clear();
     marks.clear();
+    brakeHeat = 0;
     previous = copyPose(car);
     displayed = previous;
     enter('gate');
@@ -250,6 +261,7 @@ function initialize() {
     displayed = previous;
     spray.clear();
     marks.clear();
+    brakeHeat = 0;
     keys.clear();
     inspection.select('exterior');
     enter('inspection');
@@ -348,6 +360,7 @@ function initialize() {
     cameras.reset();
     spray.clear();
     marks.clear();
+    brakeHeat = 0;
     chapterButtons = chapterTimes.map((time, index) => {
       const control = document.createElement('button');
       control.type = 'button';
@@ -367,6 +380,7 @@ function initialize() {
     cameras.reset();
     spray.seek(tape, replayTime);
     marks.seek(tape, replayTime);
+    brakeHeat = 0;
   }
 
   function toggleReplay() {
@@ -747,6 +761,9 @@ function initialize() {
     scene.shadows = effects;
     scene.reflections = effects;
     scene.materialDetail = effects || inspecting;
+    if (phase === 'photo') brakeHeat = photoShot.heat ?? 0;
+    else heatBrakes(pose, phase === 'running' || (phase === 'replay' && !replayPaused) ? dt : 0);
+    pose.brakeHeat = brakeHeat;
     scene.vehicle = pose;
     if (phase === 'photo') photoFrames++;
     const still = inspecting && !inspectionDrag && !currentPad && !capture;
@@ -849,7 +866,7 @@ function initialize() {
   // Every comparison between builds uses exactly the same frame.
   let photoShot = null;
   let photoFrames = 0;
-  function photo({ s = 0, offset = 0, view = 'chase', eye, target, fov, settle = 1.5, at, height, side, aim, from } = {}) {
+  function photo({ s = 0, offset = 0, view = 'chase', eye, target, fov, settle = 1.5, at, height, side, aim, from, heat } = {}) {
     resetCar(car, s, offset);
     const hold = { steer: 0, throttle: 0, brake: 1, handbrake: 1, keyboard: true };
     for (let step = 0; step < Math.round(settle / STEP); step++) stepCar(car, hold, STEP);
@@ -857,7 +874,7 @@ function initialize() {
     displayed = previous;
     spray.clear();
     cameras.reset();
-    photoShot = { view, eye, target, fov, at, height, side, aim, from };
+    photoShot = { view, eye, target, fov, at, height, side, aim, from, heat };
     photoFrames = 0;
     enter('photo');
     return copyPose(car);
@@ -914,6 +931,7 @@ function initialize() {
       simulateMarks: driver => {
         const ghost = createCar(-5);
         marks.clear();
+    brakeHeat = 0;
         for (let i = 0; i < 240 / STEP && ghost.s < COURSE_LENGTH; i++) {
           stepCar(ghost, driver(ghost), STEP);
           if (i % 2) marks.update(copyPose(ghost), (i + 1) * STEP);

@@ -30,7 +30,7 @@ const UP = [0, 1, 0];
 const EMPTY = [];
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 const MESH_UNIFORMS = ['mvp', 'model', 'unjittered', 'previous', 'eye', 'sun', 'fog', 'eyeAir', 'galleryOrigin',
-  'galleryAxis', 'galleryRoof', 'galleryPillar', 'mountainShade', 'headLamp', 'rearLamp', 'lampAxis', 'lampRight', 'carFrame',
+  'galleryAxis', 'galleryRoof', 'galleryPillar', 'mountainShade', 'headLamp', 'rearLamp', 'lampAxis', 'lampRight', 'carFrame', 'brakeGlow',
   'exposure', 'skyline[0]', 'hasSkyline', 'lightMvp', 'sunlightMap', 'castShadows', 'wetMirror', 'wetProbe',
   'materialDetail', 'detailControl', 'occlusionMap', 'screenTexel', 'environmentMap', 'probeReady',
   ...atmosphereUniforms];
@@ -621,6 +621,7 @@ uniform vec4 rearLamp;
 uniform vec3 lampAxis;
 uniform vec3 lampRight;
 uniform vec4 carFrame;
+uniform float brakeGlow;
 uniform float mountainShade;
 uniform float exposure;
 uniform float skyline[24];
@@ -1325,6 +1326,20 @@ void main() {
   specular *= mix(1.0, ao, 0.6);
   vec3 color = (base * illumination + specular) * exposure;
   if (mat == 7) color = mix(color, base * (1.69 * exposure), 0.9);
+#ifndef TERRAIN_MAP
+  if (vehicle > 0.5 && brakeGlow > 0.25 && mat == 5) {
+    // Hot rotors: the friction ring glows dull red, then orange (front axle hotter).
+    float ring = length(local.yz);
+    bool rotor = ring > 0.128 && ring < 0.203 && local.x < 0.066 && local.x > 0.04;
+    if (rotor && distance(world, carFrame.xyz) > 0.9) {
+      float heat = brakeGlow * (dot(world - carFrame.xyz, lampAxis) > 0.0 ? 1.0 : 0.62);
+      float glow = smoothstep(0.3, 1.0, heat);
+      vec3 hue = mix(vec3(0.6, 0.035, 0.003), vec3(1.0, 0.26, 0.035), smoothstep(0.65, 1.0, heat));
+      float band = smoothstep(0.128, 0.15, ring) * (1.0 - 0.45 * smoothstep(0.185, 0.203, ring));
+      color += hue * (glow * glow * 0.8 * band * exposure);
+    }
+  }
+#endif
   color = aerialPerspective(color, world, view, distanceToEye, fog, eyeAir);
   pixel = present(color, alpha);
 }
@@ -1797,6 +1812,7 @@ export class Renderer {
       gl.uniform4f(uniforms.headLamp, 0, 0, 0, 0);
       gl.uniform4f(uniforms.rearLamp, 0, 0, 0, 0);
       gl.uniform4f(uniforms.carFrame, 0, 0, 0, 0);
+      gl.uniform1f(uniforms.brakeGlow, 0);
       return;
     }
     const sin = Math.sin(pose.heading), cos = Math.cos(pose.heading);
@@ -1814,6 +1830,7 @@ export class Renderer {
     gl.uniform3f(uniforms.lampAxis, sin * horizontal, Math.sin(aimed), cos * horizontal);
     gl.uniform3f(uniforms.lampRight, cos, 0, -sin);
     gl.uniform4f(uniforms.carFrame, pose.x, pose.y, pose.z, carGrime(pose));
+    gl.uniform1f(uniforms.brakeGlow, pose.brakeHeat ?? 0);
   }
 
   drawSunlightMap(camera, drawables, sun, forward) {
