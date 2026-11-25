@@ -103,6 +103,12 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b
   M8c: speed laws checked by regression on tyre-only renders: tyre noise rose 22 dB/decade
   (CPX data: ~30–40) → amplitude ∝ v^1.75, now 33.9 dB/decade; wind made dipole-like (v³
   amplitude, ~60 dB/decade), same level at 34 m/s.
+  M9c: cold start 5.15 → 4.6 s (budget 5). Per-program link profiling showed the general mesh
+  variant (all materials, dynamic `mat`) costs 2.0 s of fxc, not terrain (0.53 s) or foliage
+  (0.07 s); ablation: road block 0.83 s, car 0.55, rocks 0.47, grime 0.3, and the analytic
+  sky fallback inlined at all six reflection calls 0.45 s. Under USE_IBL the fallback (only for a
+  failed probe capture) is now a horizon gradient. Lookdev before/after diff is at the run-to-run
+  noise floor (PSNR 44–58 dB both ways, edge-only).
 
 ## NEXT STEPS
 1. Start the server (from the project folder): `node tools/build.mjs; node tools/serve.mjs`
@@ -114,8 +120,7 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b
    user yet. Fix anything they flag first.
 4. **Ask the user**: verdict on the look (trees, road, car, effects), and on the M8a engine A/B
    (they judge by ear; re-render clips with tools/audio-lab.py). M8 next: tyres on snow/slush/
-   asphalt as physical contact noise, wind, generated reverb for gallery and valley. Then tag v2.0. Optional: cheaper terrain shader for fxc (cold start
-   5.1 s vs the 5 s budget). M7 leftovers: spindrift off
+   asphalt as physical contact noise, wind, generated reverb for gallery and valley. Then tag v2.0. Cold start is 4.6 s (M9c). M7 leftovers: spindrift off
    ridges, volumetric headlight cones in mist/gallery. M6 leftovers: tyre sidewall lettering
    outside inspection, glass grime. Car views (also `aim`/`from` car-local, e.g.
    `{"s":200,"view":"trackside","from":[-1.9,-0.2,1.9],"aim":[-0.85,-0.25,1.24],"fov":0.45}` = left

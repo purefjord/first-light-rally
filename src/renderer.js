@@ -713,7 +713,12 @@ vec3 environmentReflection(vec3 ray, float blur) {
     float roughness = sqrt(clamp((blur - 0.026) / 0.58, 0.0, 1.0));
     return textureLod(environmentMap, ray, roughness * 5.0).rgb;
   }
-#endif
+  // The probe is captured before the first lit pass, so this only covers a failed
+  // capture. A plain horizon gradient keeps fxc from inlining the analytic sky at
+  // every reflection call (it cost ~0.45 s of the first-run shader compile).
+  return mix(vec3(0.071, 0.086, 0.095), skyRamp(vec3(0.0, 1.0, 0.0), sun, fog.x),
+    smoothstep(0.1 - blur, 0.2 + blur, ray.y));
+#else
   float crest = 0.15;
   if (hasSkyline > 0.5) {
     float angle = (atan(ray.x, ray.z) + 3.14159265) * (24.0 / 6.28318531);
@@ -732,6 +737,7 @@ vec3 environmentReflection(vec3 ray, float blur) {
   vec3 sky = mix(skyRamp(ray, sun, fog.x), brightCloud,
     smoothstep(0.42 - blur, 0.76 + blur, cloud) * 0.68);
   return mix(terrain, sky, open);
+#endif
 }
 
 vec3 carReflection(vec3 ray, float blur) {

@@ -153,7 +153,9 @@ distance. Reduced-motion turns both off.
 Shader programs link lazily: status queries wait until first use, so the driver
 can overlap compiles (`KHR_parallel_shader_compile`). The slow terrain and
 foliage variants start from the renderer constructor. A cold start (no shader
-cache) is about 5.1 s on the test PC; a warm start is about 1.3 s.
+cache) is about 4.6 s on the test PC; a warm start is about 1.3 s. The general mesh
+shader dominates (about 1.6 s of D3D compile); its reflection calls skip the analytic
+sky fallback when image-based lighting is on, because fxc inlines it at every call.
 
 Adaptive mode samples presented-frame cadence. It steps resolution down after
 sustained slow frames and back up after measurable headroom, and at its lower
