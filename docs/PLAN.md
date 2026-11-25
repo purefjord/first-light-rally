@@ -147,6 +147,95 @@ screenshots from fixed stations in `docs/shots/<milestone>/`, STATUS.md updated,
 - If size gets tight: a build-time GLSL/JS whitespace and identifier minifier (own code, no deps).
 - Final docs, credits, v2.0 tag.
 
+### M10 — Rally kit: everything an enthusiast expects to see *(planned 2026-11-25; awaiting go-ahead)*
+
+**Why:** an audit of close-up renders (cockpit, side window, rear window, top, wheel, underside)
+found the outside mostly complete. The inside is a road car with one passenger. There is no
+co-driver, the cage is two tubes, and the seats are boxes. The pedals, handbrake, extinguisher and
+intercom are missing. There are no wipers, the mirrors show grey probe light instead of the road,
+and the livery is thin. **The road-car dash, vents and radio stay** (user decision 2026-11-25). The
+kit goes in around them, as in a road-based rally car.
+
+**Period:** the Varden S4 is a mid-1980s Group B-style car, so the kit is 1980s too. That means a
+painted steel cage with padding, fibreglass buckets, 6-point harnesses, a mechanical trip meter,
+an H-pattern dogbox lever, no HANS and no carbon. All sponsors and brands are invented; no real
+marks are used.
+
+**Method (same discipline as M6):**
+- Every part is a code-generated mesh in car-local metres, defined as **data tables**: node
+  lists, member lists and profile rings. The same table feeds the cockpit mesh, the detailed
+  exterior mesh and the inspection mesh, so the three views cannot disagree.
+- Proportions come from references, not eyeballing. The cage layout follows FIA Appendix J
+  Art. 253-8 (main and front hoops, roof longitudinals, door bars, diagonals), using 45 × 2.5 mm
+  and 38 × 2.5 mm tube. Seat, pedal and lever positions follow driver ergonomics (hip point,
+  heel point, reach) from the existing eye point and steering-wheel origin.
+- Parts appear only where they can be seen. Detail goes into the cockpit, the high-LOD exterior
+  and inspection; the low LOD gets silhouettes only. Existing materials only, so no new shader
+  variants and no added cold-start compile time.
+- **Fit test (new, automated):** every cage node and seat point must lie inside the body shell
+  (`sidePoint`/`topPoint`) with ≥ 8 mm clearance. Nothing may cross the driver's view cone from
+  `eyePoint` into the dials or the road, and parts must not intersect one another (a
+  capsule-vs-capsule check over the member list).
+
+**Phases** (ordered by how much of the screen they change):
+
+- **M10a Cage.** Replace the two diagonals with a full Art. 253-8 cage, roughly 20 members:
+  - main hoop behind the seats with a diagonal, a front hoop that follows the A-pillars, and roof
+    longitudinals plus a roof X;
+  - X door bars, rear stays to the turrets, gusset plates at the joints, and foam padding sleeves
+    where helmets could strike;
+  - base plates welded to the sills.
+
+  It shows from the cockpit (A-pillar tubes and the roof bar replacing the bare trim), through
+  every window, and in inspection.
+- **M10b Seats and crew.**
+  - **Seats:** real bucket shells (head and shoulder wings, harness slots, crotch-strap
+    opening) on side mounts, with 6-point harnesses: shoulder straps over the bar, laps, subs
+    and a cam-lock buckle.
+  - **Driver:** remodelled with a torso, pelvis and legs reaching the pedals. The existing IK
+    arms and steering stay.
+  - **Co-driver (new):** in the right-hand seat, holding a pace-note book. The head sways with
+    the car's lateral and longitudinal acceleration. That only reads physics state; physics
+    itself is untouched.
+  - Intercom leads run from both helmets.
+- **M10c Footwell and controls.**
+  - **Driver:** floor-hinged pedals, a hydraulic handbrake lever (animated by
+    `state.handbrake`) and a tall gear lever that moves through the H-pattern positions from
+    `state.gear`.
+  - **Co-driver:** a footrest, a trip meter on the dash with odometer digits driven by stage
+    distance, and a map light on a gooseneck.
+  - **Shared:** a plumbed extinguisher bottle on the tunnel, a hand extinguisher and a
+    kill-switch panel.
+- **M10d Wipers and mirrors.**
+  - **Wipers:** twin wipers parked on the cowl. They sweep in the wet variant and briefly after
+    the car drives through slush spray.
+  - **Mirrors:** first measure whether the probe's rear faces actually contain the road. If they
+    do, sample them sharply (roughness about 0) for the mirror material. If not, add a small
+    rear-view pass for the interior mirror in cockpit view only (about 256 × 96, every other
+    frame), with a GPU-time budget of ≤ 0.4 ms on the B580.
+- **M10e Exterior kit and livery.**
+  - **Hardware:** roof vent, quick-release fuel filler, bumper quick-release fasteners with
+    straps, and fabric tow straps front and rear.
+  - **Tyres:** sidewall lettering at the high LOD (today it exists only in inspection).
+  - **Graphics:** crew names on the rear side windows, a windscreen top banner, an event plate
+    ("First Light Rally") and invented sponsor decals drawn with the existing
+    `strokes`/`mappedLetters` decal path.
+
+**Done when:**
+- The `kit` lookdev set shows every listed part at the distance where it reads, judged first by
+  me and then by the user. Stations: cockpit, side window both sides, rear window, top, wheel,
+  footwell, co-driver side, rear 3/4, front.
+- The fit test passes.
+- The existing gates stay green:
+  - fixed-step times stay bit-identical (1:52.993 / 1:53.736 / 1:53.636);
+  - `qa-production` and `node --test` pass;
+  - `dist/` grows by ≤ 40 KB;
+  - cold start does not regress;
+  - GPU frame time in chase and cockpit grows by ≤ 0.3 ms (+0.4 ms for the mirror pass if it is
+    needed).
+
+One commit per phase.
+
 ## Arbiters / definition of done
 
 | Guard | Tool | Rule |
