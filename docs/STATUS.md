@@ -5,7 +5,7 @@ brakes, wing, driver, paint, glowing rotors); M7 FX mostly done (exhaust steam, 
 replay DoF, road vibration); M9 mostly done (lazy shader linking: cold start 5.85 → 5.1 s, warm
 1.3 s; README/RENDERING/VALIDATION/CREDITS rewritten for 2.0; tagged v2.0-rc1). Open: M8 sound
 (needs the user's ears) and the user's verdict on the look → then tag v2.0. M10 rally kit
-(user-requested 2026-11-25): M10a cage, M10b seats + crew and M10c controls + cabin tub done; next M10d wipers + mirrors.**
+(user-requested 2026-11-25): M10a–d done (cage, crew, controls + tub, wipers + mirrors + cabin light); next M10e exterior kit + livery.**
 603 KB / 1,400 KB. Tests green (qa-sim, qa-dynamics, node --test 10/10, qa-production),
 run times bit-identical (1:52.993 / 1:53.736 / 1:53.636). Whole frame 4.8 ms GPU median
 (p95 5.3) at 1080p on the Arc B580 (headless runs vary ±0.5 ms). Page ready ~4.7 s (was 2.55 s before M3: ~1.1 s shader compile, ~0.4 s trees +
@@ -169,6 +169,37 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b
   - **Gotcha:** the bundler accepts only `export function/const`, not `export { x }`.
   - **Gates:** times bit-identical, 16/16, qa-production green, GPU median 4.82 ms, cold start
     4.73 s, build 658.9 KB. M10 budget raised to +60 KB. Frames: `docs/shots/m10c/`.
+  **M10d wipers, mirrors, cabin light:**
+  - **Wipers:** my audit was wrong; the car had wipers, as unnamed thin tubes. They are now
+    proper tandem wipers (pivot caps, spring housings, flat arms, blade frames with yokes,
+    rubber) in the exterior and the cockpit. They stay parked: the stage is a dry dawn with no
+    rain or windscreen water.
+  - **Mirrors:** three faults made them grey. (1) The material reflected about 58 % plus a grey
+    diffuse wash; silvered glass (detected by its blue-tinted vertex colour) now reflects 88 %
+    with almost no diffuse, while chrome lamp reflectors are unchanged. (2) The interior mirror
+    faced straight back and showed the right rear quarter; it is now aimed by bisecting the eye
+    and rear-window directions. (3) The probe is only 128 px per face, which smears a 20° mirror.
+  - **Rear-view pass:** in cockpit view a 640×256 HDR rear view is rendered every frame from the
+    mirror, using the probe's distant shading (shared `drawDistantView`, now frustum-culled
+    for the probe faces too). Silvered glass samples it whenever the reflected ray is inside its
+    38°×16° frustum. Cost +0.19 ms mean in cockpit (4.55 → 4.73).
+  - **Mirror mask:** the cabin around the rear window (cage, seats, helmets, pillars) is traced
+    once at load from the fixed eye and laid over the glass. It uses a closed-form segment
+    distance; the first stepping version added 0.6 s to cold start.
+  - **Cabin light:** the cockpit was lit like open air, for two reasons. Car meshes were excluded
+    from the shadow map in cockpit view (a 1.5 leftover; they now cast). Ambient was
+    `openSkyLight` everywhere; for vehicle parts other than paint, glass and emissives inside
+    the cabin box (behind the windscreen), it is now scaled by a sky-visibility term: 0.16 at the
+    floor to 0.6 at the waist, less towards the rear.
+  - **Gotchas:** an unbound `sampler2D` defaults to unit 0, where the shadow map's comparison
+    sampler lives, and that silently invalidates every mesh draw. The mirror sampler is now
+    always pointed at unit 12. The default quality is adaptive and its scale wanders between
+    runs, so use `--url ".../?qa&scale=1"` for GPU A/B tests and the mean rather than the median
+    for bimodal frame times.
+  - **Gates:** times bit-identical, 16/16, qa-production green, cold start 4.66 s, GPU (chase and
+    cockpit mix, scale 1) median 4.59 ms, build 671.8 KB.
+  - **Leftover:** the exterior model's dash, seen through the windscreen in close-ups, is still
+    two flat silhouette boxes.
 
 ## NEXT STEPS
 1. Start the server (from the project folder): `node tools/build.mjs; node tools/serve.mjs`

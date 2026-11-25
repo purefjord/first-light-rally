@@ -564,3 +564,122 @@ export function tub(mesh, floor = true) {
   mesh.box([0, 0, TUB.rear - .01], [1.40, .58, .02], paintGrey, MAT.DIFFUSE);      // rear bulkhead
   mesh.box([0, 0, TUB.front + .01], [1.40, .58, .02], paintGrey, MAT.DIFFUSE);     // firewall
 }
+
+// ---- M10d: wipers and the interior mirror -------------------------------------------------------
+// Windscreen frame: bottom edge y .317 at z .854, rising along `along` to the header.
+const SCREEN_ALONG = unit([0, .47, -.658]), SCREEN_OUT = unit([0, .658, .47]);
+const onScreen = (x, v, lift) => add(add([x, .317, .854], scale(SCREEN_ALONG, v)), scale(SCREEN_OUT, lift));
+
+// Tandem wipers parked along the bottom of the screen, both sweeping towards the co-driver.
+export function wipers(mesh, level = "high") {
+  const black = "#151617";
+  for (const pivotX of [-.585, .075]) {
+    const pivot = onScreen(pivotX, -.035, .02);
+    mesh.tube(add(pivot, scale(SCREEN_OUT, -.02)), add(pivot, scale(SCREEN_OUT, .012)), .017, black, MAT.RUBBER, 10);
+    const tip = onScreen(pivotX + .45, .035, .024);
+    if (level === "low") { mesh.tube(pivot, tip, .006, black, MAT.RUBBER, 5); continue; }
+    // Spring housing, then the flat arm, then the blade's frame with three yokes and its rubber.
+    const housingEnd = onScreen(pivotX + .075, -.025, .024);
+    mesh.tube(pivot, housingEnd, .011, black, MAT.RUBBER, 8, .008);
+    mesh.tube(housingEnd, tip, .0045, black, MAT.METAL, 6);
+    const bladeFrom = onScreen(pivotX + .03, .045, .012), bladeTo = onScreen(pivotX + .45, .045, .012);
+    mesh.tube(bladeFrom, bladeTo, .0055, black, MAT.METAL, 6);
+    for (const t of [.2, .5, .8]) {
+      const p = lerp(bladeFrom, bladeTo, t);
+      mesh.tube(p, add(p, scale(SCREEN_OUT, -.009)), .004, black, MAT.METAL, 5);
+    }
+    const r0 = onScreen(pivotX + .03, .045, .002), r1 = onScreen(pivotX + .45, .045, .002);
+    mesh.quad(add(r0, scale(SCREEN_ALONG, -.004)), add(r1, scale(SCREEN_ALONG, -.004)),
+      add(r1, scale(SCREEN_ALONG, .004)), add(r0, scale(SCREEN_ALONG, .004)), "#0d0e0e", MAT.RUBBER, SCREEN_OUT);
+  }
+}
+
+// Interior mirror, aimed so the driver's eye sees straight back through the rear window. The probe
+// it reflects is captured outside the car, so the cabin that frames the rear window in a real
+// mirror is traced here once from the fixed cockpit eye and laid over the glass as a mask: cage
+// tubes, seat backs, the co-driver's helmet and the dark pillars and headliner.
+export function interiorMirror(mesh, eye) {
+  const center = [.084, .691, .272];
+  // Set like a driver sets it: the rear window centred, the horizon a little above the middle.
+  const toEye = unit(sub(eye, center)), toRear = unit(sub([0, .64, -1.2], center));
+  const normal = unit(add(toEye, toRear));
+  const right = unit(cross([0, 1, 0], normal)), up = cross(normal, right);
+  const at = (u, v, lift = 0) => add(center, add(scale(right, u), add(scale(up, v), scale(normal, lift))));
+  orientedBox(mesh, at(0, 0, -.016), [right, up, normal], [.275, .084, .028], "#2f3432", MAT.LEATHER);
+  mesh.tube([.083, .779, .231], at(0, .02, -.03), .011, "#292f33", MAT.RUBBER, 6);   // stalk to the roof
+  const W = .243, H = .055;
+  mesh.quad(at(-W / 2, -H / 2, .0005), at(W / 2, -H / 2, .0005), at(W / 2, H / 2, .0005), at(-W / 2, H / 2, .0005),
+    "#6b7c84", MAT.MIRROR, normal);
+  // Trace each cell of the glass.
+  const segments = cageSegments();
+  const rear = [[.729, .29, -1.535], [-.729, .29, -1.535], [-.566, .744, -.646], [.566, .744, -.646]];
+  const quarter = s => [[s * .78, .288, -.708], [s * .569, .797, -.541], [s * .567, .770, -.675], [s * .797, .278, -1.442]];
+  const throughPane = (origin, ray, corners) => {
+    const n = unit(cross(sub(corners[1], corners[0]), sub(corners[2], corners[0])));
+    const denom = n[0] * ray[0] + n[1] * ray[1] + n[2] * ray[2];
+    if (Math.abs(denom) < 1e-6) return Infinity;
+    const t = (n[0] * (corners[0][0] - origin[0]) + n[1] * (corners[0][1] - origin[1]) + n[2] * (corners[0][2] - origin[2])) / denom;
+    if (t <= 0) return Infinity;
+    const p = add(origin, scale(ray, t));
+    for (let i = 0; i < 4; i++) {
+      const a = corners[i], b = corners[(i + 1) % 4], e = cross(sub(b, a), sub(p, a));
+      if (e[0] * n[0] + e[1] * n[1] + e[2] * n[2] < -1e-9) return Infinity;
+    }
+    return t;
+  };
+  const hitSphere = (origin, ray, c, r) => {
+    const o = sub(origin, c), b = o[0] * ray[0] + o[1] * ray[1] + o[2] * ray[2];
+    const disc = b * b - (o[0] * o[0] + o[1] * o[1] + o[2] * o[2] - r * r);
+    return disc < 0 ? Infinity : (-b - Math.sqrt(disc) > 0 ? -b - Math.sqrt(disc) : Infinity);
+  };
+  const hitBox = (origin, ray, min, max) => {
+    let near = 0, far = Infinity;
+    for (let k = 0; k < 3; k++) {
+      if (Math.abs(ray[k]) < 1e-9) { if (origin[k] < min[k] || origin[k] > max[k]) return Infinity; continue; }
+      const t0 = (min[k] - origin[k]) / ray[k], t1 = (max[k] - origin[k]) / ray[k];
+      near = Math.max(near, Math.min(t0, t1)); far = Math.min(far, Math.max(t0, t1));
+    }
+    return near <= far ? near : Infinity;
+  };
+  const hitTube = (origin, ray, { from, to, radius }) => {
+    // Closest approach between the ray (as a 2.6 m segment) and the tube's axis (Ericson 5.1.9).
+    const d1 = scale(ray, 2.6), d2 = sub(to, from), r = sub(origin, from);
+    const dot3 = (u, v) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+    const a = dot3(d1, d1), e = dot3(d2, d2), f = dot3(d2, r), c = dot3(d1, r), bb = dot3(d1, d2);
+    const denom = a * e - bb * bb;
+    let s = denom > 1e-12 ? Math.max(0, Math.min(1, (bb * f - c * e) / denom)) : 0;
+    let t = (bb * s + f) / e;
+    if (t < 0) { t = 0; s = Math.max(0, Math.min(1, -c / a)); } else if (t > 1) { t = 1; s = Math.max(0, Math.min(1, (bb - c) / a)); }
+    const gap = sub(add(origin, scale(d1, s)), add(from, scale(d2, t)));
+    return Math.hypot(...gap) < radius && s > .02 ? s * 2.6 : Infinity;
+  };
+  const columns = 30, rows = 7;
+  for (let j = 0; j < rows; j++) {
+    const colors = [];
+    for (let i = 0; i < columns; i++) {
+      const p = at(-W / 2 + (i + .5) * W / columns, -H / 2 + (j + .5) * H / rows);
+      const view = unit(sub(p, eye));
+      const ray = sub(view, scale(normal, 2 * (view[0] * normal[0] + view[1] * normal[1] + view[2] * normal[2])));
+      const hits = [
+        [Math.min(throughPane(p, ray, rear), throughPane(p, ray, quarter(1)), throughPane(p, ray, quarter(-1))), null],
+        [Math.min(...segments.map(s => hitTube(p, ray, s))), "#4c4e4a"],
+        [hitSphere(p, ray, [CREW_X, .675, -.35], .105), "#bdb9ad"],
+        [hitSphere(p, ray, [-CREW_X, .675, -.35], .105), "#bdb9ad"],
+        [Math.min(...[-1, 1].map(s => hitBox(p, ray, [s * CREW_X - .15, .25, -.60], [s * CREW_X + .15, .676, -.50]))), "#18191b"],
+      ];
+      const [t, color] = hits.reduce((a, b) => (b[0] < a[0] ? b : a));
+      colors.push(t === Infinity ? "#141516" : color);
+    }
+    // Run-length merge each row into quads lying just in front of the glass.
+    for (let i = 0; i < columns;) {
+      let k = i;
+      while (k + 1 < columns && colors[k + 1] === colors[i]) k++;
+      if (colors[i]) {
+        const u0 = -W / 2 + i * W / columns, u1 = -W / 2 + (k + 1) * W / columns;
+        const v0 = -H / 2 + j * H / rows, v1 = v0 + H / rows;
+        mesh.quad(at(u0, v0, .0012), at(u1, v0, .0012), at(u1, v1, .0012), at(u0, v1, .0012), colors[i], MAT.DIFFUSE, normal);
+      }
+      i = k + 1;
+    }
+  }
+}

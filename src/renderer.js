@@ -32,7 +32,7 @@ const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 const MESH_UNIFORMS = ['mvp', 'model', 'unjittered', 'previous', 'eye', 'sun', 'fog', 'eyeAir', 'galleryOrigin',
   'galleryAxis', 'galleryRoof', 'galleryPillar', 'mountainShade', 'headLamp', 'rearLamp', 'lampAxis', 'lampRight', 'carFrame', 'brakeGlow',
   'exposure', 'skyline[0]', 'hasSkyline', 'lightMvp', 'sunlightMap', 'castShadows', 'wetMirror', 'wetProbe',
-  'materialDetail', 'detailControl', 'occlusionMap', 'screenTexel', 'environmentMap', 'probeReady',
+  'materialDetail', 'detailControl', 'occlusionMap', 'screenTexel', 'environmentMap', 'probeReady', 'rearView', 'rearForward', 'rearRight', 'rearUp',
   ...atmosphereUniforms];
 const DISTANT_UNIFORMS = ['mvp', 'model', 'unjittered', 'previous', 'eye', 'sun', 'fog', 'eyeAir', ...atmosphereUniforms];
 
@@ -152,6 +152,31 @@ export function multiplyMatrices(a, b) {
     }
   }
   return matrix;
+}
+
+// Interior-mirror target: 640 x 256 HDR, 38 x 16 degrees, looking straight back.
+const REAR_VIEW_UNIT = 12;
+function createRearView(gl) {
+  const width = 640, height = 256;
+  const color = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, color);
+  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA16F, width, height);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.bindTexture(gl.TEXTURE_2D, null);
+  const depth = gl.createRenderbuffer();
+  gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
+  gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, width, height);
+  gl.bindRenderbuffer(gl.RENDERBUFFER, null);
+  const buffer = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, buffer);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, color, 0);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
+  const complete = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  return complete ? { color, buffer, width, height, tanHalf: Math.tan(8 * Math.PI / 180), valid: false } : null;
 }
 
 function viewProjection(eye, right, up, forward, tanHalf, aspect, near, far, jitter = [0, 0]) {
@@ -705,6 +730,11 @@ float sunVisibility(float direct) {
 #ifdef USE_IBL
 uniform samplerCube environmentMap;
 uniform float probeReady;
+// Rear view for the interior mirror (cockpit only): direction basis, w = tan of the half-angles.
+uniform sampler2D rearView;
+uniform vec4 rearForward;
+uniform vec4 rearRight;
+uniform vec4 rearUp;
 #endif
 vec3 environmentReflection(vec3 ray, float blur) {
 #ifdef USE_IBL
@@ -1029,10 +1059,22 @@ void main() {
   float sunlit = min(gallery, mix(0.038, 1.0, visibility) * terrainSun);
   float warmLight = (1.0 - fog.x * 0.84) * sunlit;
   vec3 ambient = openSkyLight(n, sun, fog.x);
+  float cabinSky = 1.0;
+  if (vehicle > 0.5 && mat != 12 && mat != 6 && mat != 7) {
+    // Inside the cabin the sky is seen only through the glass: ambient falls towards the floor
+    // and the rear. (The IBL probe and openSkyLight assume an open hemisphere.)
+    vec3 cabinF = normalize(lampAxis), cabinU = normalize(cross(cabinF, lampRight));
+    vec3 cabinD = world - carFrame.xyz;
+    vec3 cabinP = vec3(dot(cabinD, lampRight), dot(cabinD, cabinU), dot(cabinD, cabinF));
+    float inside = step(abs(cabinP.x), 0.80) * step(-0.33, cabinP.y) * step(cabinP.y, 0.80) * step(-0.95, cabinP.z)
+      * step(dot(cabinP - vec3(0.0, 0.317, 0.854), vec3(0.0, 0.814, 0.581)), -0.01);
+    float open = mix(0.16, 0.6, smoothstep(-0.30, 0.62, cabinP.y)) * mix(0.75, 1.0, smoothstep(-0.8, 0.6, cabinP.z));
+    cabinSky = mix(1.0, open, inside);
+  }
   float aperture = galleryRoof.w * dot(n.xz, galleryAxis.zw);
   vec3 room = mix(vec3(0.135, 0.175, 0.211), vec3(0.34, 0.45, 0.55),
     clamp(0.27 + 0.44 * aperture + 0.29 * skylight, 0.0, 1.0));
-  ambient = mix(ambient, room, portal.y) * ao;
+  ambient = mix(ambient, room, portal.y) * ao * cabinSky;
   vec3 illumination = ambient + directSunlight() * direct * warmLight;
   if ((headLamp.w > .012 || rearLamp.w > .012) &&
       (mat == 1 || mat == 2 || mat == 3 || mat == 10 || mat == 11 || mat == 14)) {
@@ -1275,8 +1317,19 @@ void main() {
       specular += reflection * interfaceF * 0.76 + highlight;
       alpha *= mix(0.78, 1.13, fresnel);
     } else if (mat == 15) {
-      base *= 0.4;
-      specular += reflection * interfaceF * 0.89 + highlight;
+      // Silvered glass (tinted vertex colour) vs chrome lamp reflectors.
+      float silvered = step(base.r + 0.04, base.b);
+#ifdef USE_IBL
+      if (silvered > 0.5 && rearForward.w > 0.5) {
+        float depth = dot(ray, rearForward.xyz);
+        vec2 uv = vec2(dot(ray, rearRight.xyz) / rearRight.w, dot(ray, rearUp.xyz) / rearUp.w) / max(depth, 1e-3) * 0.5 + 0.5;
+        if (depth > 0.2 && all(greaterThan(uv, vec2(0.004))) && all(lessThan(uv, vec2(0.996)))) {
+          reflection = texture(rearView, uv).rgb;
+        }
+      }
+#endif
+      base *= mix(0.4, 0.02, silvered);
+      specular += reflection * mix(interfaceF * 0.89, vec3(0.88), silvered) + highlight;
     } else if (mat == 12) {
       // The clear coat takes the first interface reflection. Light transmitted
       // on entry and exit interacts with a rougher, colored binder underneath.
@@ -1568,6 +1621,7 @@ export class Renderer {
     this.atmosphere = atmosphere?.available ? atmosphere : null;
     const probe = this.atmosphere ? new EnvironmentProbe(gl, program) : null;
     this.probe = probe?.available ? probe : null;
+    this.rearView = this.probe ? createRearView(gl) : null;
     const hdr = (this.post ? '\n#define HDR_OUTPUT\n#define USE_AO' : '') + (this.atmosphere ? '\n#define PHYSICAL_SKY' : '')
       + (this.probe ? '\n#define USE_IBL' : '');
     const shadows = this.shadowMap ? '\n#define USE_SHADOWS' : '';
@@ -1874,7 +1928,7 @@ export class Renderer {
     const needles = [];
     for (const entry of drawables) {
       const mesh = entry.mesh ?? entry;
-      if (!mesh.count || entry.transparent || entry.noShadow || (camera.cockpit && entry.model)) continue;
+      if (!mesh.count || entry.transparent || entry.noShadow) continue;
       const model = entry.model ?? IDENTITY;
       const center = model === IDENTITY ? mesh.center : matrixPoint(model, mesh.center);
       const projected = axis => model === IDENTITY ? axisExtent(axis, mesh.halfSize) : mesh.radius;
@@ -1909,11 +1963,45 @@ export class Renderer {
   // One cube face per frame around the car: static scenery with the cheap
   // distant shader, then the sky. A full cycle triggers the GGX prefilter.
   captureEnvironment(camera, drawables, sun, fog) {
-    const { gl, probe } = this;
+    const { probe } = this;
     const v = camera.vehicle;
     const center = v ? [v.x, (v.y ?? 0) + 1.15, v.z] : camera.eye.slice();
     const face = probe.beginFace();
-    const vp = viewProjection(center, face.right, face.up, face.forward, 1, 1, 0.25, 6000);
+    this.drawDistantView(camera, drawables, sun, fog, center, face, 1, 1);
+    probe.advance();
+  }
+
+  // The interior mirror's view: a small HDR render looking back from the mirror, with the same
+  // cheap distant shading as the probe but sharp (the 128 px probe smears a 20 degree mirror).
+  // Every frame, frustum-culled: ~0.1 ms on the Arc B580.
+  captureRearView(camera, drawables, sun, fog) {
+    const { gl } = this, target = this.rearView, v = camera.vehicle;
+    target.valid = false;
+    if (!camera.cockpit || !v || camera.rearView === false) return;
+    const sin = Math.sin(v.heading), cos = Math.cos(v.heading), pitch = v.pitch ?? 0;
+    const ahead = [sin * Math.cos(pitch), Math.sin(pitch), cos * Math.cos(pitch)];
+    const side = [cos, 0, -sin], lift = unit(cross(ahead, side));
+    const at = (x, y, z) => [0, 1, 2].map(i => [v.x, v.y, v.z][i] + side[i] * x + lift[i] * y + ahead[i] * z);
+    const forward = ahead.map(value => -value), up = lift, right = unit(cross(up, forward));
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target.buffer);
+    gl.viewport(0, 0, target.width, target.height);
+    gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    this.drawDistantView(camera, drawables, sun, fog, at(.084, .69, .27), { forward, right, up }, target.tanHalf, target.width / target.height);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    target.basis = { forward, right, up };
+    target.valid = true;
+  }
+
+  drawDistantView(camera, drawables, sun, fog, center, face, tanHalf, aspect, terrainRange = .3) {
+    const { gl } = this;
+    const vp = viewProjection(center, face.right, face.up, face.forward, tanHalf, aspect, 0.25, 6000);
+    // Frustum culling (inward side-plane normals); a box or sphere is out when wholly behind one.
+    const planes = [[1, face.right, tanHalf * aspect], [-1, face.right, tanHalf * aspect], [1, face.up, tanHalf], [-1, face.up, tanHalf]]
+      .map(([s, axis, t]) => face.forward.map((f, i) => f * t - s * axis[i]));
+    planes.push(face.forward);
+    const inside = (c, extent) => planes.every(n => dot(n, subtract(c, center)) > -extent(n));
+    const visibleBox = (c, half) => inside(c, n => Math.abs(n[0]) * half[0] + Math.abs(n[1]) * half[1] + Math.abs(n[2]) * half[2]);
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LESS);
     gl.depthMask(true);
@@ -1934,6 +2022,7 @@ export class Renderer {
     for (const entry of drawables) {
       const mesh = entry.mesh ?? entry;
       if (!mesh.count || entry.model || entry.transparent || entry.foliage) continue;
+      if (mesh.radius && !inside(mesh.center, n => mesh.radius * Math.hypot(...n))) continue;
       gl.bindVertexArray(mesh.vao);
       gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
     }
@@ -1948,7 +2037,7 @@ export class Renderer {
       gl.uniform2f(u.fog, fog, fogHeight);
       gl.uniform2f(u.eyeAir, heightInMist, Math.exp(-heightInMist));
       this.atmosphere.apply(u, center[1]);
-      this.terrain.draw(u, center, 0.3);
+      this.terrain.draw(u, center, terrainRange, visibleBox);
     }
     gl.depthFunc(gl.LEQUAL);
     gl.depthMask(false);
@@ -1958,7 +2047,7 @@ export class Renderer {
     gl.uniform3fv(sky.right, face.right);
     gl.uniform3fv(sky.up, face.up);
     gl.uniform3fv(sky.sun, sun);
-    gl.uniform2f(sky.field, 1, 1);
+    gl.uniform2f(sky.field, tanHalf * aspect, tanHalf);
     gl.uniform1f(sky.fog, fog);
     gl.uniformMatrix4fv(sky.unjittered, false, IDENTITY);
     gl.uniformMatrix4fv(sky.previousSky, false, IDENTITY);
@@ -1969,7 +2058,6 @@ export class Renderer {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.depthMask(true);
     gl.depthFunc(gl.LESS);
-    probe.advance();
   }
 
   render(camera, drawables, particles = EMPTY) {
@@ -2004,6 +2092,10 @@ export class Renderer {
       ? this.drawSunlightMap(camera, drawables, sun, forward) : null;
     const wetPass = this.reflectionProbe?.draw(camera, drawables, vp, sun);
     if (this.probe) this.captureEnvironment(camera, drawables, sun, fog);
+    if (this.rearView) {
+      this.captureRearView(camera, drawables, sun, fog);
+      gl.viewport(0, 0, width, height);
+    }
     if (this.clouds) this.clouds.render({ eye, sun, forward, right, up, tanWide, tanHalf, width, height }, this.atmosphere);
     if (lightMatrix || wetPass) gl.viewport(0, 0, width, height);
     const fogHeight = camera.fogCeiling ?? FOG_CEILING;
@@ -2013,6 +2105,19 @@ export class Renderer {
       if (this.probe) {
         gl.uniform1i(meshUniforms.environmentMap, PROBE_UNIT);
         gl.uniform1f(meshUniforms.probeReady, this.probe.ready ? 1 : 0);
+      }
+      // Always give the mirror sampler its own unit: left at 0 it would alias the shadow map's
+      // comparison sampler, which invalidates every mesh draw (found while profiling M10d).
+      gl.uniform1i(meshUniforms.rearView, REAR_VIEW_UNIT);
+      const rear = this.rearView;
+      if (rear) {
+        gl.activeTexture(gl.TEXTURE0 + REAR_VIEW_UNIT);
+        gl.bindTexture(gl.TEXTURE_2D, rear.color);
+        gl.activeTexture(gl.TEXTURE0);
+        const b = rear.basis ?? { forward: [0, 0, 1], right: [1, 0, 0], up: [0, 1, 0] };
+        gl.uniform4f(meshUniforms.rearForward, ...b.forward, rear.valid ? 1 : 0);
+        gl.uniform4f(meshUniforms.rearRight, ...b.right, rear.tanHalf * rear.width / rear.height);
+        gl.uniform4f(meshUniforms.rearUp, ...b.up, rear.tanHalf);
       }
       gl.uniformMatrix4fv(meshUniforms.mvp, false, vpJittered);
       gl.uniformMatrix4fv(meshUniforms.unjittered, false, vp);

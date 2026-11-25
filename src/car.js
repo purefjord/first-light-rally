@@ -2,7 +2,7 @@ import { MAT, modelMatrix, multiplyMatrices, vehicleLampLevel } from "./renderer
 import { CarGeometry } from "./car-geometry.js";
 import { bodyStations, profile, sidePoint, softenContact, topPoint } from "./car-surface.js";
 import { UNLOADED_RADIUS } from "./physics.js";
-import { cabin, cage, CREW_X, dashKit, GEAR_PIVOT, gearGate, gearLever, HANDBRAKE_PIVOT, handbrakeLever, HEAD_PIVOT, helmet, TRIP, tripPoint, TUB, tub } from "./rally-kit.js";
+import { cabin, cage, CREW_X, dashKit, GEAR_PIVOT, gearGate, gearLever, HANDBRAKE_PIVOT, handbrakeLever, HEAD_PIVOT, helmet, interiorMirror, TRIP, tripPoint, TUB, tub, wipers } from "./rally-kit.js";
 
 const paint = "#bf2e1c";
 const flarePaint = "#b82b1b";
@@ -357,10 +357,7 @@ function glazing(mesh, glass, detailed) {
     tube(mesh, p(0.790, 0.290, -1.446), p(0.565, 0.767, -0.675), 0.021, paint, MAT.PAINT, 10);
     tube(mesh, p(0.578, 0.794, 0.185), p(0.569, 0.763, -0.653), 0.008, "#4e302a", MAT.RUBBER, 8);
   }
-  for (const x of [-0.37, 0.38]) {
-    tube(mesh, [x - 0.22, 0.326, 0.861], [x + 0.17, 0.354, 0.812], 0.006, trim, MAT.RUBBER, 5);
-    tube(mesh, [x + 0.16, 0.353, 0.812], [x + 0.26, 0.328, 0.845], 0.004, "#363736", MAT.METAL, 5);
-  }
+  wipers(mesh, detailed ? "high" : "low");
 }
 
 function cabinSilhouettes(mesh, driver) {
@@ -1061,12 +1058,8 @@ function cockpit(mesh) {
   tube(mesh, [-0.568, 0.811, 0.217], [0.568, 0.811, 0.217], 0.024, "#333532", MAT.LEATHER, 9);
   mesh.quad([-0.56,0.813,-0.81], [-0.56,0.813,0.235], [0.56,0.813,0.235], [0.56,0.813,-0.81],
     "#484841", MAT.LEATHER, [0,-1,0]);
-  tube(mesh, [0.083, 0.779, 0.231], [0.084, 0.689, 0.281], 0.013, "#292f33", MAT.RUBBER, 6);
-  molding(mesh, .084, .691, .300, .273, .082, .017, .028, "#333936", MAT.LEATHER, -1);
-  molding(mesh, .084, .691, .271, .243, .055, .013, .004, "#869598", MAT.MIRROR, -1);
-  for (const x of [-0.36, 0.38]) {
-    tube(mesh, [x - 0.2, 0.329, 0.854], [x + 0.21, 0.345, 0.827], 0.008, trim, MAT.RUBBER, 5);
-  }
+  interiorMirror(mesh, eyePoint);
+  wipers(mesh, "high");
 }
 
 function vent(mesh, x, y, z, width, height) {
