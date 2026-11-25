@@ -1,4 +1,5 @@
 import { VehicleAcoustics } from './acoustics.js';
+import { contactWorkletSource } from './contact-voice.js';
 import { engineWorkletSource } from './engine-voice.js';
 import { impulseBuffer } from './reverb.js';
 
@@ -109,6 +110,7 @@ function makeTire(context, output, noise, index) {
   const crush = gain(context, position);
   const wet = gain(context, position);
   const scrub = gain(context, position);
+  const contact = gain(context, position, 1);   // snow contact worklet channel (contact-voice.js)
   const tread = filter(context, 'bandpass', 280, rolling, .79);
   const grain = filter(context, 'bandpass', 1050, grains, 1.24);
   const crushing = filter(context, 'bandpass', 355, crush, 2.24);
@@ -119,7 +121,7 @@ function makeTire(context, output, noise, index) {
   source.connect(crushing);
   source.connect(water);
   source.connect(squeal);
-  return { position, rolling, grains, crush, wet, scrub, tread, grain, crushing, water, squeal, source };
+  return { position, rolling, grains, crush, wet, scrub, contact, tread, grain, crushing, water, squeal, source };
 }
 
 function makeGallery(context, input, output) {
@@ -257,7 +259,8 @@ export class RallyAudio {
       return false;
     }
     try {
-      const source = engineWorkletSource();
+      // Both processors (engine voice, snow contact) load as one module.
+      const source = engineWorkletSource() + '\n' + contactWorkletSource();
       const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
       try {
         await context.audioWorklet.addModule(url);
@@ -278,6 +281,11 @@ export class RallyAudio {
         voice.disconnect();
       }
       this.engine = node;
+      const contact = new AudioWorkletNode(context, 'rally-contact', { numberOfInputs: 0, outputChannelCount: [4] });
+      const wheels = context.createChannelSplitter(4);
+      contact.connect(wheels);
+      this.tires.forEach((tire, index) => wheels.connect(tire.contact, index));
+      this.contact = contact;
       return true;
     } catch (error) {
       this.engineError = String(error);
@@ -400,9 +408,18 @@ export class RallyAudio {
       set(tire.water.frequency, wheel.waterCut);
       set(tire.squeal.frequency, wheel.scrubCut);
       set(tire.squeal.Q, wheel.scrubQ, .056);
-      set(tire.rolling.gain, wheel.low, .035);
-      set(tire.grains.gain, wheel.grainNoise, .038);
-      set(tire.crush.gain, wheel.crush, .038);
+      // With the physical snow contact running, the old filtered-noise snow colouring steps back.
+      const legacy = this.contact && wheel.surface === 'snow' ? .35 : 1;
+      set(tire.rolling.gain, wheel.low * legacy, .035);
+      set(tire.grains.gain, wheel.grainNoise * legacy, .038);
+      set(tire.crush.gain, wheel.crush * legacy, .038);
+      if (this.contact) {
+        const voice = this.contact.parameters;
+        set(voice.get('c' + index), wheel.snowCrunch, .03);
+        set(voice.get('s' + index), wheel.snowSpray, .03);
+        set(voice.get('r' + index), wheel.snowRumble, .03);
+        set(voice.get('v' + index), wheel.treadSpeed, .05);
+      }
       set(tire.wet.gain, wheel.water, wheel.water > 0 ? .013 : .058);
       set(tire.scrub.gain, wheel.scrub, .025);
     }

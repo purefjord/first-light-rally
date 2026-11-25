@@ -2,6 +2,8 @@
 //   node tools/audio-trace.mjs OUT.json [dry|wet|wide] [--from S] [--seconds N] [--flat]
 // --flat: the QA driver steers, but the throttle is flat out wherever it is not braking and it
 // brakes harder: full-throttle pulls through the gears and hard lifts, as a player drives.
+// --excursion S0:S1:M: between stage metres S0 and S1, run M metres off the QA line (ramped in
+// and out over 25 m), e.g. 4.9 puts the right-hand wheels in the snow beyond the tarmac.
 // Each frame carries the fields src/acoustics.js reads, plus a chase-camera listener.
 import { writeFileSync } from 'node:fs';
 import { sample } from '../src/course.js';
@@ -19,6 +21,8 @@ const option = (name, fallback) => {
 const from = option('--from', -Infinity);
 const seconds = option('--seconds', 240);
 const flat = args.includes('--flat');
+const excursion = args.includes('--excursion') ? args[args.indexOf('--excursion') + 1].split(':').map(Number) : null;
+const ramp = (a, b, v) => Math.max(0, Math.min(1, (v - a) / (b - a)));
 if (!out) throw new Error('usage: node tools/audio-trace.mjs OUT.json [line] [--from S] [--seconds N]');
 
 const round = (value, places = 4) => typeof value === 'number' ? Number(value.toFixed(places)) : value;
@@ -37,7 +41,15 @@ let input;
 let started = null;
 for (let i = 0; i < 240 / STEP; i++) {
   if (i % stepsPerFrame === 0) {
-    input = drive(car, line, sample);
+    let steered = car;
+    if (excursion) {
+      const [s0, s1, metres] = excursion;
+      const extra = metres * ramp(s0, s0 + 25, car.s) * (1 - ramp(s1 - 25, s1, car.s));
+      const p = sample(car.s);
+      // The driver steers this shifted copy back to its line, so the real car runs extra metres off it.
+      steered = { ...car, x: car.x - p.rx * extra, z: car.z - p.rz * extra };
+    }
+    input = drive(steered, line, sample);
     if (flat) input = { ...input, throttle: input.brake > .04 ? 0 : 1, brake: Math.min(1, input.brake * 2.6) };
     if (started === null && car.s >= from) started = i;
     if (started !== null) {

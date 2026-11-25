@@ -52,3 +52,32 @@ test('generated spaces: gallery T30 near 0.95 s with highs decaying faster; vall
   const first = valley.findIndex(v => Math.abs(v) > 1e-4) / rate;
   assert.ok(first > .15 && first < .25, `first rock-face echo at ${first.toFixed(3)} s`);
 });
+
+test('snow contact worklet: silent off snow, bounded and cheap on it, louder with tread speed', async () => {
+  const { contactWorkletSource } = await import('../src/contact-voice.js');
+  let Processor;
+  const scope = { sampleRate: rate, AudioWorkletProcessor: class {}, registerProcessor: (name, type) => { Processor = type; } };
+  new Function(...Object.keys(scope), contactWorkletSource())(...Object.values(scope));
+  const run = (values, seconds = 2) => {
+    const node = new Processor(), params = {};
+    for (const d of Processor.parameterDescriptors) params[d.name] = new Float32Array([values[d.name[0]] ?? 0]);
+    const out = [];
+    const started = process.hrtime.bigint();
+    for (let b = 0; b < seconds * rate / 128; b++) {
+      const channels = [[0, 1, 2, 3].map(() => new Float32Array(128))];
+      node.process([], channels, params);
+      out.push(...channels[0][0]);
+    }
+    return { samples: out, ms: Number(process.hrtime.bigint() - started) / 1e6 / (seconds * rate / 128) };
+  };
+  assert.ok(run({}).samples.every(v => v === 0), 'off snow it is silent');
+  const slow = run({ c: .4, s: .4, r: .3, v: 6 }), fast = run({ c: .4, s: .4, r: .3, v: 30 });
+  for (const { samples } of [slow, fast]) {
+    assert.ok(samples.every(Number.isFinite), 'finite');
+    assert.ok(samples.every(v => Math.abs(v) <= 1.25), 'saturated below 1.25');
+  }
+  // Inside the worklet tread speed sets the impact rate; the level law lives in acoustics.js.
+  const sprayAt = v => level(run({ s: .4, v }).samples);
+  assert.ok(sprayAt(30) - sprayAt(3) > 2, 'spray impact rate rises with tread speed');
+  assert.ok(fast.ms < (128 / rate * 1000) * .05, `under 5% of the audio thread (${fast.ms.toFixed(3)} ms/block)`);
+});

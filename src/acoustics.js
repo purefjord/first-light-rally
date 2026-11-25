@@ -118,8 +118,15 @@ function wheelAcoustics(wheel, index, car, ear, motion, speed, trackside, cockpi
   const ripple = .95 + .05 * Math.cos(spin * 3 + index * .31);
   const compacting = clamp((wheel?.travelRate ?? 0) / 1.7);
   const crush = snow ? roll * (.032 + .115 * grain + compacting * .10) : roll * .012 * grain;
+  // Physical snow contact (contact-voice.js): crunch from compaction, spray from the tread
+  // (wheelspin throws more), rumble from load changes. volume carries distance and cabin.
+  const onSnow = snow && contact > .02;
+  const snowCrunch = onSnow ? .45 * volume * clamp(speed / 25) ** .7 * (.55 + .45 * clamp(contact)) : 0;
+  const snowSpray = onSnow ? .5 * volume * clamp((treadSpeed - 1.5) / 28) ** 1.2 : 0;
+  const snowRumble = onSnow ? .33 * volume * clamp(speed / 18) * (.6 + compacting * .8) : 0;
   return {
     pan, wet, contact, doppler, surface, distance, offset, grain, volume,
+    snowCrunch, snowSpray, snowRumble, treadSpeed: treadSpeed * doppler,
     joint: roadJointDistance(distance, offset),
     playRate: (.54 + clamp(treadSpeed / 44) * .8 + index * .024) * doppler,
     lowCut: ((snow ? 300 : 160) + speed * 8.4 + skidSpeed * 11) * doppler,
