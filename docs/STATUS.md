@@ -108,7 +108,9 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b
   (0.07 s); ablation: road block 0.83 s, car 0.55, rocks 0.47, grime 0.3, and the analytic
   sky fallback inlined at all six reflection calls 0.45 s. Under USE_IBL the fallback (only for a
   failed probe capture) is now a horizon gradient. Lookdev before/after diff is at the run-to-run
-  noise floor (PSNR 44–58 dB both ways, edge-only).
+  noise floor (PSNR 44–58 dB both ways, edge-only). New permanent tools: `tools/shader-cost.py`
+  (capture + cold per-program link times, ablation timing) and `tools/test-audio.mjs` (worklet
+  finite/bounded/DC/CPU, load vs overrun vs idle levels, gallery T30, valley first echo).
 
 ## NEXT STEPS
 1. Start the server (from the project folder): `node tools/build.mjs; node tools/serve.mjs`
