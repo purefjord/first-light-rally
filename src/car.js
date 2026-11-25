@@ -436,11 +436,16 @@ function headlight(mesh, lenses, x, width, side) {
     return Array.from({ length: segments + 1 }, (_, i) => point(i * TAU / segments, r,
       plane - .012 + .020 * r * r));
   });
+  // Silvered paraboloid: smooth analytic normals tilt toward the axis, so the
+  // bowl mirrors the surroundings instead of showing flat facets.
+  const bowlNormal = ([px, py]) => {
+    const u = (px - x) / (width * .5), v = (py - y) / (height * .5);
+    return unit([-.040 * u / (width * .5), -.040 * v / (height * .5), 1]);
+  };
   for (let j = 0; j < segments; j++) {
     for (let r = 0; r < rings - 1; r++) {
-      const shade = (j + r * 3) % 4;
-      mesh.quad(reflector[r][j], reflector[r + 1][j], reflector[r + 1][j + 1], reflector[r][j + 1],
-        ["#9a9e91", "#c4c1a9", "#e2dbc1", "#a8ad9a"][shade], MAT.METAL);
+      const corners = [reflector[r][j], reflector[r + 1][j], reflector[r + 1][j + 1], reflector[r][j + 1]];
+      mesh.quad(...corners, "#d8d9d2", MAT.MIRROR, corners.map(bowlNormal));
     }
   }
   disk(mesh, x - side * .004, y, plane - .007, 0, .012, "#f6dc95", MAT.LENS, 1, 16);
@@ -452,7 +457,7 @@ function headlight(mesh, lenses, x, width, side) {
     [x - width * .5, y + height * .51, plane + .009],
   ], .010);
   smoothGrid(lenses, Array.from({ length: 7 }, (_, j) => Array.from({ length: 13 }, (_, i) =>
-    surface(i / 12, j / 6))), [.84, .85, .77, .27], MAT.GLASS, true);
+    surface(i / 12, j / 6))), [.9, .92, .9, .1], MAT.GLASS, true);
   // Prismatic flutes break up the reflected bars at close range.
   for (let i = 1; i < 13; i++) {
     const u = i / 13;

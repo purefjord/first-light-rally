@@ -877,7 +877,8 @@ float carGrimeMask(out vec3 albedo) {
   vec3 p = vec3(dot(d, r), dot(d, u), dot(d, f));
   float h = p.y + 0.56;
   bool attached = distance(local, p) > 0.3;   // wheels, hubs, suspension
-  vec3 q = attached ? local * 1.7 : p;
+  // Rotated off the axes: value noise on an aligned lattice reads as squares.
+  vec3 q = mat3(0.80, 0.36, -0.48, -0.48, 0.80, -0.36, 0.36, 0.48, 0.80) * (attached ? local * 1.7 : p);
   float amount = carFrame.w;
   float wobble = noise21(q.zy * vec2(2.3, 4.1) + q.x) - 0.5;
   float low = 1.0 - smoothstep(0.08, 0.28 + 0.24 * amount, h + wobble * 0.14);
@@ -899,7 +900,8 @@ float carGrimeMask(out vec3 albedo) {
   float speck = noise21(q.zy * 41.0 + q.x * 7.0);
   streak = mix(0.5, streak, detailVisibility(streakAt * 2.0));
   speck = mix(0.5, speck, detailVisibility(q.zy * 41.0));
-  float cover = smoothstep(0.32, 0.62, mask * amount * 1.25 + (streak - 0.5) * 0.55 + (speck - 0.5) * 0.25);
+  float cover = smoothstep(0.32, 0.62, mask * amount * 1.25 + (streak - 0.5) * 0.55 + (speck - 0.5) * 0.25)
+    * smoothstep(0.02, 0.2, mask);   // noise alone must not speckle clean panels
   // Thick, wet slush is dark and brown; thin dried film is pale salt.
   float thick = smoothstep(0.55, 0.95, mask * amount * 1.3 + (streak - 0.5) * 0.4);
   albedo = mix(vec3(0.33, 0.315, 0.29), vec3(0.15, 0.135, 0.115), thick);
@@ -1266,7 +1268,9 @@ void main() {
       specular += reflection * interfaceF * 0.64 + highlight * 0.74;
     }
   } else if (mat == 8 || mat == 17 || mat == 18) {
-    float grain = filteredGrain(local.xz + local.y * vec2(0.69, 0.89), mat == 17 ? 180.0 : 94.0);
+    // Smooth, rotated grain: hashed cells read as hard squares up close.
+    vec2 grainAt = mat2(0.8, -0.6, 0.6, 0.8) * (local.xz + local.y * vec2(0.69, 0.89)) * (mat == 17 ? 260.0 : 140.0);
+    float grain = (noise21(grainAt) - 0.5) * detailVisibility(grainAt);
     float pores = mat == 17 ? 0.19 : 0.24;
     base *= 0.78 + skylight * 0.24 + pores * grain;
     if (mat == 18) {
