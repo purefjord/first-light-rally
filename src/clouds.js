@@ -142,7 +142,8 @@ float density(vec3 p, bool cheap) {
   vec3 d = textureLod(detailNoise, km * 2.4, 0.0).rgb;
   float erode = d.r * 0.625 + d.g * 0.25 + d.b * 0.125;
   erode = mix(erode, 1.0 - erode, clamp(h * 4.0, 0.0, 1.0));
-  base = clamp(remap(base, erode * 0.38, 1.0, 0.0, 1.0), 0.0, 1.0);
+  // Erosion carves the billows; stronger higher up, where cumulus tops boil into cauliflower.
+  base = clamp(remap(base, erode * (0.42 + 0.2 * h), 1.0, 0.0, 1.0), 0.0, 1.0);
   return base * shapeControl.y;
 }
 float hg(float c, float g) {
@@ -191,8 +192,21 @@ void main() {
         ms += a * mix(hg(c, -0.25 * k), hg(c, 0.78 * k), 0.72) * exp(-b * od);
         a *= 0.5; b *= 0.5; k *= 0.5;
       }
+      // Deep multiple scattering: three octaves leave a thick cumulus far darker than the ~0.25 E/pi
+      // a white cloud returns from its sunlit side (so the blue ambient turned every cloud grey).
+      // Light diffusing through the body fades over a longer optical depth than the direct beam.
+      ms += 0.16 * exp(-0.22 * od);
+      // Beer-powder (Schneider & Vos): in-scattering builds up with depth, so the thin sun-facing
+      // skin of each billow is darker than just inside it; this sculpts the cauliflower. Looking
+      // into the sun, forward scattering dominates and the edges glow instead.
+      float powder = 1.0 - exp(-2.0 * (od + d * SIGMA * 40.0));
+      ms *= mix(powder, 1.0, smoothstep(0.2, 0.9, c));
       float h = (p.y - BOTTOM) / (TOP - BOTTOM);
-      vec3 ambient = mix(skyBottom * 0.55, skyTop, h) * 0.85;
+      // Sky light is occluded by the cloud body above: thick bases go dark in the middle and stay
+      // light at the thin edges (one cheap sample 180 m up, coverage only).
+      float above = density(p + vec3(0.0, 180.0, 0.0), true);
+      float open = exp(-above * SIGMA * 180.0 * 0.35);
+      vec3 ambient = mix(skyBottom * 0.55, skyTop, h) * 0.85 * mix(0.35, 1.0, open);
       vec3 inscatter = sunIlluminance * ms + ambient;
       float extinction = d * SIGMA;
       float stepT = exp(-extinction * dt);
@@ -204,6 +218,9 @@ void main() {
     }
     t += dt;
   }
+  // Marching stops at 1% transmittance; the rest of a cumulus core transmits nothing. Keeping the
+  // 1% let the sun disc (radiance ~3500) burn through as a white dot.
+  if (T < 0.01) T = 0.0;
   // Haze between the eye and the cloud, at the cloud's mean depth.
   if (weightSum > 0.0) {
     vec3 airT;
@@ -233,7 +250,7 @@ export class Clouds {
     this.shapeTexture = this.bake(this.shape, SHAPE, SHAPE_UNIT);
     this.detailTexture = this.bake(this.detail, DETAIL, DETAIL_UNIT);
     this.coverage = 0.45;
-    this.density = 1.6;
+    this.density = 2.2;
     this.width = 0;
     this.height = 0;
     this.frame = 0;
