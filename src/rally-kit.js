@@ -413,6 +413,7 @@ function coDriverArms(mesh, cx) {
 // crew: false for the parked inspection car.
 export function cabin(mesh, crew = true, level = "high") {
   for (const s of [-1, 1]) seat(mesh, s * CREW_X, level);
+  if (level !== "low") { tub(mesh); footwells(mesh); dashKit(mesh); }
   if (!crew) return;
   for (const s of [-1, 1]) {
     const cx = s * CREW_X;
@@ -427,4 +428,139 @@ export function cabin(mesh, crew = true, level = "high") {
     coDriverArms(mesh, CREW_X);
     notes(mesh, CREW_X);
   }
+}
+
+// ---- M10c: footwell, controls and safety kit ---------------------------------------------------
+// Box with its own axes (right, up, normal = face direction), for parts that sit at an angle.
+function orientedBox(mesh, center, [right, up, normal], [w, h, d], color, material) {
+  const corner = (sx, sy, sz) => add(center, add(scale(right, sx * w / 2), add(scale(up, sy * h / 2), scale(normal, sz * d / 2))));
+  const faces = [
+    [normal, [[-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]]],
+    [scale(normal, -1), [[1, -1, -1], [-1, -1, -1], [-1, 1, -1], [1, 1, -1]]],
+    [up, [[-1, 1, 1], [1, 1, 1], [1, 1, -1], [-1, 1, -1]]],
+    [scale(up, -1), [[-1, -1, -1], [1, -1, -1], [1, -1, 1], [-1, -1, 1]]],
+    [right, [[1, -1, 1], [1, -1, -1], [1, 1, -1], [1, 1, 1]]],
+    [scale(right, -1), [[-1, -1, -1], [-1, -1, 1], [-1, 1, 1], [-1, 1, -1]]],
+  ];
+  for (const [n, quad] of faces) mesh.quad(...quad.map(c => corner(...c)), color, material, n);
+}
+
+// Digital trip meter (retrofit) on the dash top in front of the co-driver, tilted to their eyes.
+// Car.js draws its distance digits into the window with TRIP.matrix-style placement.
+const TILT = .25;
+export const TRIP = { center: [.30, .468, .515], tilt: TILT, window: { width: .118, height: .03, digits: 5, size: .02 } };
+const tripAxes = () => [[1, 0, 0], [0, Math.cos(TILT), Math.sin(TILT)], [0, Math.sin(TILT), -Math.cos(TILT)]];
+export function tripPoint(u, v, out = 0) {
+  const [right, up, normal] = tripAxes();
+  return add(TRIP.center, add(scale(right, u), add(scale(up, v), scale(normal, .046 + out))));
+}
+
+export function dashKit(mesh) {
+  const [right, up, normal] = tripAxes();
+  orientedBox(mesh, TRIP.center, [right, up, normal], [.17, .075, .09], "#1b1c1e", MAT.RUBBER);
+  // Recessed window, buttons and the bracket screwed to the dash top.
+  const { width, height } = TRIP.window;
+  mesh.quad(tripPoint(-width / 2 - .006, -.006 - height / 2), tripPoint(width / 2 + .006, -.006 - height / 2),
+    tripPoint(width / 2 + .006, -.006 + height / 2), tripPoint(-width / 2 - .006, -.006 + height / 2), "#0b0f0d", MAT.LENS, normal);
+  for (const [u, color] of [[-.05, "#b9b4a6"], [-.025, "#b9b4a6"], [0, "#c8402e"], [.025, "#b9b4a6"], [.05, "#b9b4a6"]]) {
+    mesh.ellipsoid(tripPoint(u, .024, .002), [.007, .006, .004], 4, 8, 1, color, MAT.RUBBER);
+  }
+  mesh.box([.30, .432, .52], [.06, .012, .05], "#3a3c39", MAT.METAL);
+  // Gooseneck map light, aimed at the pace notes.
+  const neck = [[.43, .432, .50], [.44, .48, .49], [.435, .53, .46], [.41, .565, .41], [.38, .575, .36]];
+  for (let i = 1; i < neck.length; i++) mesh.tube(neck[i - 1], neck[i], .006, "#2c2d2c", MAT.RUBBER, 6);
+  mesh.tube([.38, .575, .36], [.37, .55, .31], .018, "#262725", MAT.METAL, 10, .022);
+  mesh.disk(.37, .55, .31, 0, .016, "#e9dfb8", MAT.LENS, -1, 12);
+  // Kill switch and plumbed-extinguisher pull on the centre console face.
+  mesh.disk(.02, .232, .44, .012, .028, "#d8b21f", MAT.DIFFUSE, -1, 18);
+  mesh.tube([.02, .232, .44], [.02, .232, .41], .012, "#b8261c", MAT.DIFFUSE, 10);
+  mesh.box([.02, .232, .405], [.034, .008, .008], "#b8261c", MAT.DIFFUSE);
+  mesh.tube([-.06, .215, .44], [-.06, .215, .41], .005, "#c4c4bc", MAT.METAL, 6);
+  mesh.box([-.06, .215, .405], [.05, .012, .012], "#c8291d", MAT.DIFFUSE);
+}
+
+function footwells(mesh) {
+  // Floor-hinged pedals (clutch, brake, throttle) for the driver.
+  for (const [x, w] of [[-.464, .055], [-.34, .06], [-.25, .045]]) {
+    const pivot = [x, -.27, .555], pad = [x, -.125, .455];
+    mesh.tube(pivot, pad, .009, "#4c4e4b", MAT.METAL, 6);
+    orientedBox(mesh, pad, [[1, 0, 0], unit([0, .57, .82]), unit([0, .82, -.57])], [w, .085, .012], "#7b7d78", MAT.METAL);
+    for (let i = -1; i <= 1; i++) mesh.box(add(pad, [0, i * .025, -.009 + i * .017]), [w * .9, .004, .004], "#2a2b2a", MAT.RUBBER);
+  }
+  // Co-driver's footrest: a drilled alloy plate under the toes.
+  const a = [.215, -.268, .40], b = [.505, -.268, .40], c = [.505, -.165, .49], d = [.215, -.165, .49];
+  mesh.quad(a, b, c, d, "#9b9d98", MAT.METAL, unit([0, .66, -.75]));
+  for (let i = 0; i < 6; i++) for (let j = 0; j < 2; j++) {
+    const p = lerp(lerp(a, b, (i + .5) / 6), lerp(d, c, (i + .5) / 6), .3 + j * .4);
+    mesh.disk(p[0], p[1] + .003, p[2] - .002, 0, .011, "#1d1e1d", MAT.RUBBER, -1, 10);
+  }
+  // Plumbed extinguisher bottle between the seats, with lines to the cabin and engine bay.
+  const y = -.142;   // strapped to the top of the tunnel
+  mesh.tube([0, y, -.50], [0, y, -.20], .055, "#b5281d", MAT.DIFFUSE, 16);
+  mesh.ellipsoid([0, y, -.50], [.055, .055, .03], 6, 16, 1, "#b5281d", MAT.DIFFUSE);
+  mesh.ellipsoid([0, y, -.20], [.055, .055, .03], 6, 16, 1, "#b5281d", MAT.DIFFUSE);
+  mesh.tube([0, y, -.17], [0, y, -.14], .02, "#a3a296", MAT.METAL, 10);
+  for (const s of [-1, 1]) mesh.box([0, y - .05, -.43 + (s + 1) * .085], [.13, .012, .025], "#2a2b2a", MAT.METAL);
+  mesh.tube([0, y, -.14], [-.02, -.19, .0], .006, "#b9b7ad", MAT.METAL, 6);
+  mesh.tube([-.02, -.19, .0], [-.06, -.20, .70], .006, "#b9b7ad", MAT.METAL, 6);
+  // Hand extinguisher strapped down in front of the co-driver's seat.
+  mesh.tube([.24, -.222, .105], [.47, -.222, .105], .042, "#c22b1f", MAT.DIFFUSE, 14);
+  mesh.ellipsoid([.47, -.222, .105], [.02, .042, .042], 5, 14, 1, "#c22b1f", MAT.DIFFUSE);
+  mesh.tube([.20, -.222, .105], [.24, -.222, .105], .022, "#1c1d1e", MAT.RUBBER, 10);
+  for (const x of [.29, .42]) mesh.tube([x, -.222, .105], [x + .012, -.222, .105], .045, "#3a3b3a", MAT.METAL, 14);
+  // Intercom on the tunnel, leads up to both helmets.
+  mesh.box([.169, .113, .02], [.10, .04, .075], "#1f2021", MAT.RUBBER);
+  for (const x of [.135, .203]) mesh.tube([x, .135, .02], [x, .143, .02], .007, "#a7a69c", MAT.METAL, 8);
+  for (const s of [-1, 1]) {
+    const from = [s < 0 ? .135 : .203, .143, .02], to = [s * CREW_X + .04, .52, -.31];
+    const mid = [lerp(from, to, .5)[0], .30, -.08];
+    mesh.tube(from, mid, .004, "#141414", MAT.RUBBER, 5);
+    mesh.tube(mid, to, .004, "#141414", MAT.RUBBER, 5);
+  }
+}
+
+// Moving controls in local frames around their pivots (car.js rotates them).
+export const HANDBRAKE_PIVOT = [.025, .04, .07];
+export const GEAR_PIVOT = [.115, .095, .26];
+export function handbrakeLever(mesh) {
+  mesh.tube([0, 0, 0], [-.012, .36, -.035], .011, "#2e302e", MAT.METAL, 10);
+  mesh.tube([-.012, .36, -.035], [-.016, .46, -.045], .016, "#1a1b1c", MAT.RUBBER, 12);
+  mesh.ellipsoid([-.016, .465, -.046], [.017, .012, .017], 5, 10, 1, "#1a1b1c", MAT.RUBBER);
+  mesh.box([0, 0, 0], [.03, .05, .05], "#8f918b", MAT.METAL);
+  mesh.box([.0, -.02, -.07], [.034, .034, .09], "#6d1f1a", MAT.METAL);   // master cylinder
+}
+export function gearLever(mesh) {
+  mesh.tube([0, 0, 0], [-.04, .29, -.02], .009, "#a9aaa4", MAT.METAL, 10);
+  mesh.ellipsoid([-.042, .305, -.021], [.022, .026, .022], 6, 12, 1, "#141516", MAT.RUBBER);
+  mesh.tube([0, -.01, 0], [0, .06, 0], .035, "#1c1c1d", MAT.RUBBER, 12, .016);   // gaiter
+}
+// H-pattern dogbox: [across (-1 left .. 1 right), along (1 forward)] per gear; R is -1.
+export function gearGate(gear) {
+  const slots = { [-1]: [1, -1], 0: [0, 0], 1: [-1, 1], 2: [-1, -1], 3: [0, 1], 4: [0, -1], 5: [1, 1] };
+  return slots[gear] ?? [0, 0];
+}
+
+// The cabin's inner shell, seen through the glass in exterior views. The old exterior closed the
+// cabin with a flat deck at waist height; car.js now keeps that deck only under the dash and over
+// the rear shelf. Floor and door cards stand clear of the cage feet and door bars (fit test).
+export const TUB = { front: .72, rear: -.86, floor: -.291 };
+export function tub(mesh, floor = true) {
+  const paintGrey = "#3b3d3b", vinyl = "#2c2f2e";
+  if (floor) {
+    mesh.quad([-.70, TUB.floor, TUB.rear], [.70, TUB.floor, TUB.rear], [.70, TUB.floor, TUB.front], [-.70, TUB.floor, TUB.front],
+      paintGrey, MAT.DIFFUSE, [0, 1, 0]);
+    // Rubber mats in both footwells.
+    for (const x of [-CREW_X, CREW_X]) mesh.box([x, TUB.floor + .003, .44], [.30, .006, .30], "#1c1d1d", MAT.RUBBER);
+  }
+  mesh.box([0, -.245, -.07], [.20, .09, 1.56], paintGrey, MAT.DIFFUSE);           // transmission tunnel
+  mesh.box([.169, -.018, .252], [.242, .222, .71], "#282c30", MAT.RUBBER);         // centre console
+  for (const s of [-1, 1]) {
+    mesh.box([s * .715, 0, -.12], [.03, .58, 1.56], vinyl, MAT.LEATHER);           // door cards
+    // Fabric door pull (the armrest went for the door bars).
+    const a = [s * .698, .19, .05], b = [s * .694, .12, .12], c = [s * .698, .19, .19];
+    mesh.tube(a, b, .009, "#a8321f", MAT.LEATHER, 6);
+    mesh.tube(b, c, .009, "#a8321f", MAT.LEATHER, 6);
+  }
+  mesh.box([0, 0, TUB.rear - .01], [1.40, .58, .02], paintGrey, MAT.DIFFUSE);      // rear bulkhead
+  mesh.box([0, 0, TUB.front + .01], [1.40, .58, .02], paintGrey, MAT.DIFFUSE);     // firewall
 }

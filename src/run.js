@@ -55,7 +55,7 @@ export function recoveryDistance(car, attempt) {
 
 const bodyKeys = ['x', 'y', 'z', 'heading', 'pitch', 'roll', 's', 'offset', 'speed', 'forwardSpeed',
   'vx', 'vy', 'vz', 'yawRate', 'forwardAcceleration', 'lateralAcceleration', 'verticalAcceleration',
-  'rpm', 'gear', 'load', 'boost', 'shift', 'shiftTime', 'absPulse', 'throttle', 'brake', 'steer', 'onRoad', 'covered'];
+  'rpm', 'gear', 'load', 'boost', 'shift', 'shiftTime', 'absPulse', 'throttle', 'brake', 'handbrake', 'steer', 'onRoad', 'covered'];
 const wheelKeys = ['x', 'y', 'z', 'steer', 'spin', 'angularVelocity', 'compression', 'load',
   'camber', 'travelRate', 'tireDeflection', 'slip', 'slipAngle', 'slipRatio', 'slipForward', 'slipSide',
   'wet', 's', 'offset', 'contact'];

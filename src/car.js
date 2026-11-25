@@ -2,7 +2,7 @@ import { MAT, modelMatrix, multiplyMatrices, vehicleLampLevel } from "./renderer
 import { CarGeometry } from "./car-geometry.js";
 import { bodyStations, profile, sidePoint, softenContact, topPoint } from "./car-surface.js";
 import { UNLOADED_RADIUS } from "./physics.js";
-import { cabin, cage, CREW_X, HEAD_PIVOT, helmet } from "./rally-kit.js";
+import { cabin, cage, CREW_X, dashKit, GEAR_PIVOT, gearGate, gearLever, HANDBRAKE_PIVOT, handbrakeLever, HEAD_PIVOT, helmet, TRIP, tripPoint, TUB, tub } from "./rally-kit.js";
 
 const paint = "#bf2e1c";
 const flarePaint = "#b82b1b";
@@ -222,7 +222,12 @@ function exterior(mesh, glass, detailed, driver = true) {
   const sideFractions = detailed ? [0, .044, .095, .145, .19, .235, .28, .41, .55, .70, .86, .94, 1]
     : [0, .095, .19, .28, .55, .86, 1];
   deck(mesh, -2.13, -1.477, paint, MAT.PAINT, detailed);
-  deck(mesh, -1.477, .811, "#35332e", MAT.LEATHER, detailed);
+  // The detailed body is open over the cabin (rally-kit tub); the deck stays under the dash and
+  // over the rear shelf, and closes the whole cabin at waist height in the low LOD.
+  if (detailed) {
+    deck(mesh, -1.477, TUB.rear, "#35332e", MAT.LEATHER, detailed);
+    deck(mesh, TUB.front, .811, "#35332e", MAT.LEATHER, detailed);
+  } else deck(mesh, -1.477, .811, "#35332e", MAT.LEATHER, detailed);
   deck(mesh, .811, 2.16, paint, MAT.PAINT, detailed);
   for (const side of [-1, 1]) {
     // A null tint selects the procedural road-dust gradient in GLSL.
@@ -1429,7 +1434,7 @@ export function createCar(renderer) {
   };
   const high = makeBody(true);
   const low = makeBody(false);
-  const interior = upload(mesh => { cockpit(mesh); cage(mesh, "cockpit"); });
+  const interior = upload(mesh => { cockpit(mesh); cage(mesh, "cockpit"); dashKit(mesh); });
   const dashGlass = upload(cockpitGlass);
   const sunShade = upload(cabinSunShade);
   const rollingWheel = upload(wheel);
@@ -1467,6 +1472,31 @@ export function createCar(renderer) {
       const pitch = (index ? -.30 : -.02) + clamp(forward * .010 - vertical * .004, -.16, .16);
       const roll = clamp(-lateral * .011, -.18, .18);
       return { mesh, model: multiplyMatrices(body, modelMatrix([x + HEAD_PIVOT[0], HEAD_PIVOT[1], HEAD_PIVOT[2]], 0, pitch, roll)) };
+    });
+  };
+  // Rally controls and the trip meter's seven-segment digits (stage distance in km).
+  const levers = { handbrake: upload(handbrakeLever), gear: upload(gearLever) };
+  const controls = (state, body) => {
+    const [across, along] = gearGate(state.gear ?? 0);
+    return [
+      { mesh: levers.handbrake, model: multiplyMatrices(body, modelMatrix(HANDBRAKE_PIVOT, 0, .5 * (state.handbrake || 0), 0)) },
+      { mesh: levers.gear, model: multiplyMatrices(body, modelMatrix(GEAR_PIVOT, 0, -.16 * along, .14 * across)) },
+    ];
+  };
+  const tripDigits = Array.from({ length: 11 }, (_, d) => upload(mesh => d < 10
+    ? strokes(mesh, String(d), 0, 0, 0, TRIP.window.size, "#ff5b32", -1, MAT.EMISSIVE)
+    : mesh.quad([-.0016, 0, 0], [.0016, 0, 0], [.0016, .0032, 0], [-.0016, .0032, 0], "#ff5b32", MAT.EMISSIVE, [0, 0, -1])));
+  const tripFrame = modelMatrix([0, 0, 0], 0, -TRIP.tilt, 0);
+  const trip = (state, body) => {
+    const metres = Math.max(0, Math.min(99999, state.s || 0));
+    const text = (metres / 1000).toFixed(2).padStart(5, " ");
+    const { width, digits, size } = TRIP.window;
+    return [...text].flatMap((ch, i) => {
+      if (ch === " ") return [];
+      const u = -width / 2 + (i + .5) * width / digits - (ch === "." ? 0 : size * .31);
+      if (ch === ".") return [{ mesh: tripDigits[10], model: multiplyMatrices(body, multiplyMatrices(modelMatrix(tripPoint(u, -.006 - size / 2, .001)), tripFrame)), noShadow: true }];
+      const at = tripPoint(u, -.006 - size / 2, .001);
+      return [{ mesh: tripDigits[Number(ch)], model: multiplyMatrices(body, multiplyMatrices(modelMatrix(at), tripFrame)), noShadow: true }];
     });
   };
   const pointer = upload(needle);
@@ -1538,7 +1568,7 @@ export function createCar(renderer) {
         const dash = [{ mesh: gear, model: body }];
         if ((state.rpm || 0) >= 6400) dash.push({ mesh: shiftLamp, model: body });
         if (detail) dash.push({ mesh: detail.cockpit, model: body, noShadow: true });
-        return [{ mesh: interior, model: body },
+        return [{ mesh: interior, model: body }, ...trip(state, body),
           { mesh: control, model: steerModel }, ...arms(body, steerModel), ...animated, ...dash,
           { mesh: dashGlass, model: body, transparent: true },
           { mesh: sunShade, model: body, transparent: true }];
@@ -1556,7 +1586,8 @@ export function createCar(renderer) {
       if (beam > .03) lights.push({ mesh: headlamps, model: body,
         light: mix(.25, 1.22, beam), noShadow: true });
       const crew = geometry === high && !detail
-        ? [{ mesh: control, model: steerModel }, ...arms(body, steerModel), ...heads(state, body)] : [];
+        ? [{ mesh: control, model: steerModel }, ...arms(body, steerModel), ...heads(state, body), ...controls(state, body),
+          ...trip(state, body)] : [];
       return [{ mesh: detail?.parkedBody ?? geometry.coachwork, model: body }, ...crew, ...lights, ...restWheelPositions.flatMap((rest, index) => {
         const telemetry = state.wheels?.[index];
         const center = Number.isFinite(telemetry?.y)
@@ -1598,7 +1629,7 @@ export function createCar(renderer) {
 
 // Test hooks for tools/test-kit.mjs (the fit test): cage-free cabin parts and sight lines.
 export const fitting = {
-  cockpit, cabinSilhouettes, eyePoint, dials: [speedDial, rpmDial, boostDial],
+  cockpit, cabinSilhouettes, tubWalls: mesh => tub(mesh, false), eyePoint, dials: [speedDial, rpmDial, boostDial],
   arms(steer) {
     const body = modelMatrix([0, 0, 0]);
     const wheel = multiplyMatrices(modelMatrix(steeringOrigin, 0, -0.36), modelMatrix([0, 0, 0], 0, 0, steer * 2.75));

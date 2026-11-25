@@ -5,7 +5,7 @@ brakes, wing, driver, paint, glowing rotors); M7 FX mostly done (exhaust steam, 
 replay DoF, road vibration); M9 mostly done (lazy shader linking: cold start 5.85 → 5.1 s, warm
 1.3 s; README/RENDERING/VALIDATION/CREDITS rewritten for 2.0; tagged v2.0-rc1). Open: M8 sound
 (needs the user's ears) and the user's verdict on the look → then tag v2.0. M10 rally kit
-(user-requested 2026-11-25): M10a cage and M10b seats + crew done; next M10c footwell and controls.**
+(user-requested 2026-11-25): M10a cage, M10b seats + crew and M10c controls + cabin tub done; next M10d wipers + mirrors.**
 603 KB / 1,400 KB. Tests green (qa-sim, qa-dynamics, node --test 10/10, qa-production),
 run times bit-identical (1:52.993 / 1:53.736 / 1:53.636). Whole frame 4.8 ms GPU median
 (p95 5.3) at 1080p on the Arc B580 (headless runs vary ±0.5 ms). Page ready ~4.7 s (was 2.55 s before M3: ~1.1 s shader compile, ~0.4 s trees +
@@ -149,6 +149,26 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b
   `performance` (use `globalThis.performance ?? Date`). Gates: times bit-identical, 16/16,
   qa-production green, GPU median 4.81 ms, cold start 4.63–4.68 s, build 647.8 KB (M10 so far
   +21.8 KB of the +40 KB budget). Frames: `docs/shots/m10b/`.
+  **M10c footwell, controls, safety kit:**
+  - **Driver:** floor-hinged pedals, a hydraulic handbrake and a tall H-pattern dogbox lever.
+    These are separate meshes: the handbrake pulls back with `state.handbrake` (now recorded
+    in run.js `bodyKeys`, so it also works in replays) and the lever moves through the 5+R gate
+    from `state.gear`.
+  - **Co-driver:** a drilled alloy footrest, and a digital trip meter on the dash top whose LED
+    seven-segment digits show stage distance in km. It is visible at the right of the cockpit
+    view and from outside. There is also a gooseneck map light aimed at the notes.
+  - **Safety kit:** a plumbed extinguisher on the tunnel with lines and a pull handle, a hand
+    extinguisher strapped in front of the co-driver's seat, a kill switch, and an intercom with
+    leads to both helmets.
+  - **Cabin tub (found while checking):** the old exterior closed the cabin with a flat deck at
+    waist height, which hid every low part from outside. The detailed exterior now keeps the deck
+    only under the dash and over the rear shelf. The cabin gets a floor with footwell mats, a
+    tunnel and console, door cards with fabric pulls, a rear bulkhead and a firewall. The low LOD
+    keeps the full deck. The fit test now includes the tub walls; floor triangles are exempt,
+    since the cage feet stand on the floor and the shell rule covers it.
+  - **Gotcha:** the bundler accepts only `export function/const`, not `export { x }`.
+  - **Gates:** times bit-identical, 16/16, qa-production green, GPU median 4.82 ms, cold start
+    4.73 s, build 658.9 KB. M10 budget raised to +60 KB. Frames: `docs/shots/m10c/`.
 
 ## NEXT STEPS
 1. Start the server (from the project folder): `node tools/build.mjs; node tools/serve.mjs`

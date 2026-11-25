@@ -155,7 +155,13 @@ function shellClearance(p) {
 const obstacles = [
   ...decode(fitting.cockpit, 'cockpit'),
   ...decode(mesh => fitting.cabinSilhouettes(mesh, true), 'cabin'),
+  ...decode(fitting.tubWalls, 'tub'),
 ];
+// The cabin floor itself is the shell's floor rule (the cage feet stand on it through their plates).
+for (let i = obstacles.length - 1; i >= 0; i--) {
+  const o = obstacles[i];
+  if (o.type === 'tri' && o.p.every(p => Math.abs(p[1] + .291) < 1e-4)) obstacles.splice(i, 1);
+}
 for (const steer of [-1, -.5, 0, .5, 1]) for (const { shoulder, elbow, wrist } of fitting.arms(steer)) {
   obstacles.push({ type: 'capsule', a: shoulder, b: elbow, r: .05, label: `upper arm (steer ${steer})` },
     { type: 'capsule', a: elbow, b: wrist, r: .043, label: `forearm (steer ${steer})` });
