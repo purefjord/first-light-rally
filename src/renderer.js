@@ -30,11 +30,18 @@ const UP = [0, 1, 0];
 const EMPTY = [];
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 const MESH_UNIFORMS = ['mvp', 'model', 'unjittered', 'previous', 'eye', 'sun', 'fog', 'eyeAir', 'galleryOrigin',
-  'galleryAxis', 'galleryRoof', 'galleryPillar', 'mountainShade', 'headLamp', 'rearLamp', 'lampAxis', 'lampRight',
+  'galleryAxis', 'galleryRoof', 'galleryPillar', 'mountainShade', 'headLamp', 'rearLamp', 'lampAxis', 'lampRight', 'carFrame',
   'exposure', 'skyline[0]', 'hasSkyline', 'lightMvp', 'sunlightMap', 'castShadows', 'wetMirror', 'wetProbe',
   'materialDetail', 'detailControl', 'occlusionMap', 'screenTexel', 'environmentMap', 'probeReady',
   ...atmosphereUniforms];
 const DISTANT_UNIFORMS = ['mvp', 'model', 'unjittered', 'previous', 'eye', 'sun', 'fog', 'eyeAir', ...atmosphereUniforms];
+
+// Winter grime on the car: it starts the stage already sprayed from the road
+// section, builds with distance, and the meltwater crossing adds a wet coat.
+export function carGrime(pose) {
+  const s = clamp(pose.s ?? 0, 0, 3000);
+  return 0.3 + 0.24 * s / 3000 + 0.14 * smooth(714, 814, s);
+}
 
 export function vehicleLampLevel(pose, fog = 0) {
   if (!pose) return 0;
@@ -611,6 +618,7 @@ uniform vec4 headLamp;
 uniform vec4 rearLamp;
 uniform vec3 lampAxis;
 uniform vec3 lampRight;
+uniform vec4 carFrame;
 uniform float mountainShade;
 uniform float exposure;
 uniform float skyline[24];
@@ -857,6 +865,46 @@ float asphaltAggregate(vec2 road) {
   float body = 1.0 - smoothstep(radius - edge, radius + edge, outline);
   float shoulder = 1.0 - smoothstep(radius + edge, radius + edge * 2.0, outline);
   return visibility * ((0.045 + seed * 0.46) * body - shoulder * 0.11 - 0.045);
+}
+
+// Slush and salt grime on the car (carFrame = origin, amount). Masked in the
+// car's own frame - low on the body, fanned up behind each wheel, coating the
+// tail in the wake - and textured in the part's local frame, so it turns with
+// the wheels. Returns coverage 0..1 and the grime albedo.
+float carGrimeMask(out vec3 albedo) {
+  vec3 f = normalize(lampAxis), r = lampRight, u = normalize(cross(f, r));
+  vec3 d = world - carFrame.xyz;
+  vec3 p = vec3(dot(d, r), dot(d, u), dot(d, f));
+  float h = p.y + 0.56;
+  bool attached = distance(local, p) > 0.3;   // wheels, hubs, suspension
+  vec3 q = attached ? local * 1.7 : p;
+  float amount = carFrame.w;
+  float wobble = noise21(q.zy * vec2(2.3, 4.1) + q.x) - 0.5;
+  float low = 1.0 - smoothstep(0.08, 0.28 + 0.24 * amount, h + wobble * 0.14);
+  float fan = 0.0;
+  for (int axle = 0; axle < 2; axle++) {
+    vec2 hub = vec2(p.z - (axle == 0 ? 1.24 : -1.24), h - 0.32);
+    float reach = length(hub);
+    float behind = smoothstep(0.25, -0.35, hub.x / (reach + 0.05));
+    fan = max(fan, (1.0 - smoothstep(0.28, 0.58 + 0.2 * amount, reach)) * behind);
+  }
+  float tail = (1.0 - smoothstep(-2.25, -1.9, p.z)) * (1.0 - smoothstep(0.25, 0.75, h));
+  float sideFace = smoothstep(0.55, 0.85, abs(p.x));
+  // Wheel spray coats the flanks, not the panels facing the sky.
+  float upward = smoothstep(0.35, 0.8, dot(normalize(norm), u));
+  float mask = max(low, max(fan * sideFace * (1.0 - upward), tail * 0.85));
+  // Spray streaks run back along the flank; droplets speckle the edges.
+  vec2 streakAt = vec2(q.z * 2.6, q.y * 17.0) + q.x * 3.0;
+  float streak = noise21(streakAt) * 0.6 + noise21(streakAt * vec2(2.7, 1.9) + 4.0) * 0.4;
+  float speck = noise21(q.zy * 41.0 + q.x * 7.0);
+  streak = mix(0.5, streak, detailVisibility(streakAt * 2.0));
+  speck = mix(0.5, speck, detailVisibility(q.zy * 41.0));
+  float cover = smoothstep(0.32, 0.62, mask * amount * 1.25 + (streak - 0.5) * 0.55 + (speck - 0.5) * 0.25);
+  // Thick, wet slush is dark and brown; thin dried film is pale salt.
+  float thick = smoothstep(0.55, 0.95, mask * amount * 1.3 + (streak - 0.5) * 0.4);
+  albedo = mix(vec3(0.33, 0.315, 0.29), vec3(0.15, 0.135, 0.115), thick);
+  // Thin film dulls the paint; only thick slush hides it.
+  return cover * mix(0.5, 0.9, thick) * (attached ? (mat == 18 ? 0.35 : 0.7) : 1.0);
 }
 
 vec3 terrainSurface(vec3 n, out float textureTone, out float exposedRock) {
@@ -1246,6 +1294,14 @@ void main() {
     }
   }
 
+#ifndef TERRAIN_MAP
+  if (vehicle > 0.5 && carFrame.w > 0.0 && mat != 7 && mat != 6 && mat != 16 && mat != 15) {
+    vec3 grime;
+    float cover = carGrimeMask(grime);
+    base = mix(base, grime, cover);
+    specular *= 1.0 - 0.85 * cover;
+  }
+#endif
   specular *= mix(1.0, ao, 0.6);
   vec3 color = (base * illumination + specular) * exposure;
   if (mat == 7) color = mix(color, base * (1.69 * exposure), 0.9);
@@ -1720,6 +1776,7 @@ export class Renderer {
     if (!pose) {
       gl.uniform4f(uniforms.headLamp, 0, 0, 0, 0);
       gl.uniform4f(uniforms.rearLamp, 0, 0, 0, 0);
+      gl.uniform4f(uniforms.carFrame, 0, 0, 0, 0);
       return;
     }
     const sin = Math.sin(pose.heading), cos = Math.cos(pose.heading);
@@ -1736,6 +1793,7 @@ export class Renderer {
     const horizontal = Math.cos(aimed);
     gl.uniform3f(uniforms.lampAxis, sin * horizontal, Math.sin(aimed), cos * horizontal);
     gl.uniform3f(uniforms.lampRight, cos, 0, -sin);
+    gl.uniform4f(uniforms.carFrame, pose.x, pose.y, pose.z, carGrime(pose));
   }
 
   drawSunlightMap(camera, drawables, sun, forward) {
