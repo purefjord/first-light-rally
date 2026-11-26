@@ -112,6 +112,10 @@ function initialize() {
   let scene = null;
   let inspectionDrag = null;
   let stationaryFrame = '';
+  // A still inspection camera stops redrawing to save power, but not after one frame: that frame
+  // still carries the motion blur of the camera move and an unconverged TAA history.
+  const SETTLE_FRAMES = 40;
+  let settleFrames = 0;
 
   const wheelReadouts = ['FL', 'FR', 'RL', 'RR'].map(label => {
     const row = document.createElement('div');
@@ -786,11 +790,13 @@ function initialize() {
     const still = inspecting && !inspectionDrag && !currentPad && !capture;
     const cameraKey = still ? scene.eye.join(',') + '|' + scene.target.join(',') + '|' +
       scene.fov + '|' + ui.world.clientWidth + 'x' + ui.world.clientHeight : '';
-    if (!still || needsRedraw || cameraKey !== stationaryFrame) {
+    if (!still || needsRedraw || cameraKey !== stationaryFrame) settleFrames = SETTLE_FRAMES;
+    if (settleFrames > 0) {
       const drawables = model.drawables(pose, Boolean(scene.cockpit), scene);
       renderer.render(scene, [...environment, ...marks.drawables(), ...drawables, ...carShadow.drawables(pose, scene)], spray.points());
       stationaryFrame = cameraKey;
       needsRedraw = false;
+      if (still) settleFrames--;
     }
     if (phase === 'replay') {
       setText(ui['replay-shot'], scene.name);

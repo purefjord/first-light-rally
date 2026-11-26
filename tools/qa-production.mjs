@@ -319,6 +319,15 @@ if (hasInspection) {
     app.frame();
     assert.equal(app.geometry.captures, inspectionGeometry.captures, 'Changing the orbit reuses generated detail');
     assert.ok(app.geometry.draws > inspectionGeometry.draws, 'Orbit redraw uses the existing detail buffers');
+    // One frame after a move still carries its motion blur and unconverged TAA: keep drawing a
+    // while, then idle.
+    const settling = app.geometry.draws;
+    app.frame();
+    assert.ok(app.geometry.draws > settling, 'A still inspection camera keeps drawing while the image settles');
+    for (let i = 0; i < 60; i++) app.frame();
+    const idle = app.geometry.draws;
+    app.frame();
+    assert.equal(app.geometry.draws, idle, 'A settled inspection camera stops redrawing');
   }
   assert.notDeepEqual(app.snapshot().inspection.eye, exteriorEye, 'Orbit and zoom move the camera');
   app.click('inspect-wheel');

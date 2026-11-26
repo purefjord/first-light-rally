@@ -13,6 +13,17 @@ Owed by the user: M11 verdict; ear verdict on the engine pack; verdict on trees 
 Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b,m5c,m6a,m6b,m6c,m6d,m6f,m7a,m7b,m11}/` (m2 = before M3).
 
 ## Session log
+- **2026-11-26 (inspection)** — User: "the belts look like they're floating" in INSPECT CAR. They
+  were the intercom leads: `footwells()` runs for the empty inspection cabin too, and the leads
+  went to fixed helmet points (y .52) with no helmets there. Empty car (`cabin(mesh, false)`): the
+  leads now run over the console's rear top edge, drop over the inboard bolster and lie on the
+  cushion with a jack plug; the crewed car is unchanged. **Also found: every inspection view was a
+  smeared single frame.** A still camera redrew once per change; that frame carries the motion
+  blur of the camera move and an unconverged TAA history (the debug view proved no redraw
+  happened). Now it draws `SETTLE_FRAMES` (40) more frames after the camera stops, then idles;
+  qa-production asserts both (mutation-checked). M12 (seated crew in inspection) is still wanted.
+  **Line endings:** the source files are LF (README/STATUS are CRLF). The boot-fix commit
+  `4fb6fd9` turned five files into CRLF (Python `write_text` on Windows); restored here.
 - **2026-11-26 (later)** — Boot fix: a cold load showed nothing for ~6.8 s (CDP screencast: no
   frames at all), because `initialize()` blocks the main thread (~3.6 s) and the first frame links
   shaders (~2.8 s). `main.js` now yields once (rAF + setTimeout) so the static gate paints at
@@ -465,6 +476,10 @@ Perf: `uv run --with playwright python tools/shots.py <out> --skip-intro --stop 
   sample two types on one unit; unset samplers default to unit 0 (shadow map!) — always set them.
 
 ## Gotchas (ANGLE / D3D11, this machine)
+- Source files are LF. Python `Path.write_text` on Windows writes CRLF: pass `newline=""` (or edit
+  with the Edit tool), and check `git diff --stat` before committing for whole-file rewrites.
+- Port 4173 may be taken by another project's server; `FIRST_LIGHT_PORT=4180 node tools/serve.mjs`
+  and pass `--url` to shots/lookdev/load-time.
 - `gh` is at `C:\Program Files\GitHub CLI\gh.exe` (not on PATH in older shells). Push with
   `git -c credential.helper= -c 'credential.helper=!"/c/Program Files/GitHub CLI/gh.exe" auth git-credential' push`.
   Every push to `main` deploys the public site, so only push green builds.

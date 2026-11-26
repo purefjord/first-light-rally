@@ -768,7 +768,7 @@ function notes(mesh, cx) {
 // crew: false for the parked inspection car.
 export function cabin(mesh, crew = true, level = "high") {
   for (const s of [-1, 1]) seat(mesh, s * CREW_X, level);
-  if (level !== "low") { tub(mesh); footwells(mesh); dashKit(mesh); }
+  if (level !== "low") { tub(mesh); footwells(mesh, crew); dashKit(mesh); }
   if (!crew) return;
   for (const s of [-1, 1]) {
     const cx = s * CREW_X;
@@ -834,7 +834,7 @@ export function dashKit(mesh) {
   mesh.box([-.06, .215, .405], [.05, .012, .012], "#c8291d", MAT.DIFFUSE);
 }
 
-function footwells(mesh) {
+function footwells(mesh, crew = true) {
   // Floor-hinged pedals (clutch, brake, throttle) for the driver.
   for (const [x, w] of [[-.464, .055], [-.34, .06], [-.25, .045]]) {
     const pivot = [x, -.27, .555], pad = [x, -.125, .455];
@@ -863,14 +863,28 @@ function footwells(mesh) {
   mesh.ellipsoid([.47, -.222, .105], [.02, .042, .042], 5, 14, 1, "#c22b1f", MAT.DIFFUSE);
   mesh.tube([.20, -.222, .105], [.24, -.222, .105], .022, "#1c1d1e", MAT.RUBBER, 10);
   for (const x of [.29, .42]) mesh.tube([x, -.222, .105], [x + .012, -.222, .105], .045, "#3a3b3a", MAT.METAL, 14);
-  // Intercom on the tunnel, leads up to both helmets.
+  // Intercom on the tunnel, leads up to both helmets. In the empty car (inspection) the leads are
+  // unplugged: they drop over the inboard bolster and lie on the cushion, ending in a jack plug.
   mesh.box([.169, .113, .02], [.10, .04, .075], "#1f2021", MAT.RUBBER);
   for (const x of [.135, .203]) mesh.tube([x, .135, .02], [x, .143, .02], .007, "#a7a69c", MAT.METAL, 8);
   for (const s of [-1, 1]) {
-    const from = [s < 0 ? .135 : .203, .143, .02], to = [s * CREW_X + .04, .52, -.31];
-    const mid = [lerp(from, to, .5)[0], .30, -.08];
-    mesh.tube(from, mid, .004, "#141414", MAT.RUBBER, 5);
-    mesh.tube(mid, to, .004, "#141414", MAT.RUBBER, 5);
+    const from = [s < 0 ? .135 : .203, .143, .02];
+    if (crew) {
+      const to = [s * CREW_X + .04, .52, -.31];
+      const mid = [lerp(from, to, .5)[0], .30, -.08];
+      mesh.tube(from, mid, .004, "#141414", MAT.RUBBER, 5);
+      mesh.tube(mid, to, .004, "#141414", MAT.RUBBER, 5);
+      continue;
+    }
+    const cx = s * CREW_X, inboard = -s;
+    // Over the console's rear top edge (it ends at z -.103, top y .093), then down to the seat.
+    const path = [from, add(from, [0, .022, -.02]), [from[0], .104, -.114],
+      seatPoint(cx, 1, [inboard * 1.02, 1], .006), seatPoint(cx, 1, [inboard * .7, .1], .005),
+      seatPoint(cx, 2, [inboard * .45, -.06], .005), seatPoint(cx, 2, [inboard * .2, -.12], .005)];
+    for (let i = 1; i < path.length; i++) mesh.tube(path[i - 1], path[i], .004, "#141414", MAT.RUBBER, 5);
+    const end = path[path.length - 1], along = unit(sub(end, path[path.length - 2]));
+    mesh.tube(end, add(end, scale(along, .035)), .007, "#1a1a1a", MAT.RUBBER, 8);
+    mesh.tube(add(end, scale(along, .035)), add(end, scale(along, .05)), .0035, "#b5b3a8", MAT.METAL, 6);
   }
 }
 
