@@ -2,7 +2,7 @@ import { COURSE_LENGTH, GALLERY, SECTORS, WET, sample } from './course.js';
 
 export const QUALITY = Object.freeze({ adaptive: 1, high: 1, balanced: .82, performance: .67 });
 const preferenceKey = 'first-light-rally:preferences:v1';
-const defaultPreferences = { quality: 'high', volume: 1, mute: false, notes: true, motion: 'full', view: 'chase', haptics: true };
+const defaultPreferences = { quality: 'high', volume: 1, mute: false, notes: true, motion: 'full', view: 'chase', haptics: true, headphones: false };
 
 export function readPreferences() {
   let stored;
@@ -18,7 +18,8 @@ export function readPreferences() {
     notes: stored.notes !== false,
     motion: stored.motion === 'reduced' ? 'reduced' : 'full',
     view: stored.view === 'cockpit' ? 'cockpit' : 'chase',
-    haptics: stored.haptics !== false
+    haptics: stored.haptics !== false,
+    headphones: stored.headphones === true
   };
 }
 

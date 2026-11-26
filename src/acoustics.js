@@ -49,9 +49,13 @@ function location(source, listener, motion) {
   const dz = source.z - listener.z;
   const distance = Math.max(.35, Math.hypot(dx, dy, dz));
   const radial = (motion.x * dx + motion.y * dy + motion.z * dz) / distance;
+  const right = dx * listener.rightX + dz * listener.rightZ;
   return {
     distance,
-    pan: clamp(.93 * (dx * listener.rightX + dz * listener.rightZ) / distance, -.96, .96),
+    pan: clamp(.93 * right / distance, -.96, .96),
+    // Listener space (m right, up, forward of the ear) for the HRTF panners.
+    at: [right, dx * listener.upX + dy * listener.upY + dz * listener.upZ,
+      dx * listener.forwardX + dy * listener.forwardY + dz * listener.forwardZ],
     doppler: soundSpeed / (soundSpeed + clamp(radial, -75, 75)),
   };
 }
@@ -102,7 +106,9 @@ function wheelAcoustics(wheel, index, car, ear, motion, speed, trackside, cockpi
   const grain = contact > .02 && speed > .8 ? roadTexture(distance, offset, wet).grain : 0;
   const loaded = location(wheel ?? car, ear, motion);
   const side = index % 2 === 0 ? -1 : 1;
-  const pan = trackside ? loaded.pan : side * (cockpit ? .62 : .53);
+  // Where the wheel really is relative to the camera, in every view (was a fixed +/-.53 in the
+  // chase view and +/-.62 in the cockpit, whatever the car's angle).
+  const pan = loaded.pan;
   const volume = (trackside ? spread(loaded.distance, 4.4) * 1.08 : cockpit ? .62 : 1) * contact;
   const asphaltSpeed = clamp(speed / 32);
   const treadSpeed = Math.abs(wheel?.angularVelocity ?? speed / WHEEL_RADIUS) * WHEEL_RADIUS;
@@ -125,7 +131,7 @@ function wheelAcoustics(wheel, index, car, ear, motion, speed, trackside, cockpi
   const snowSpray = onSnow ? .5 * volume * clamp((treadSpeed - 1.5) / 28) ** 1.2 : 0;
   const snowRumble = onSnow ? .33 * volume * clamp(speed / 18) * (.6 + compacting * .8) : 0;
   return {
-    pan, wet, contact, doppler, surface, distance, offset, grain, volume,
+    pan, at: loaded.at, wet, contact, doppler, surface, distance, offset, grain, volume,
     snowCrunch, snowSpray, snowRumble, treadSpeed: treadSpeed * doppler,
     joint: roadJointDistance(distance, offset),
     playRate: (.54 + clamp(treadSpeed / 44) * .8 + index * .024) * doppler,
@@ -195,7 +201,12 @@ export class VehicleAcoustics {
       y: listener?.y ?? listener?.[1] ?? car.y,
       z: listener?.z ?? listener?.[2] ?? car.z,
       rightX: camera?.rightX ?? cos, rightZ: camera?.rightZ ?? -sin,
+      forwardX: camera?.forwardX ?? sin, forwardY: camera?.forwardY ?? 0, forwardZ: camera?.forwardZ ?? cos,
     };
+    // Up = forward x right (right is horizontal; x right, y up, z forward is left-handed here).
+    ear.upX = ear.forwardY * ear.rightZ;
+    ear.upY = ear.forwardZ * ear.rightX - ear.forwardX * ear.rightZ;
+    ear.upZ = -ear.forwardY * ear.rightX;
     const tail = carPoint(car, sin, cos, .57, -.29, -2.12);
     const intake = carPoint(car, sin, cos, -.29, .23, 1.35);
     const movingListener = continuous && trackside &&
@@ -305,13 +316,18 @@ export class VehicleAcoustics {
       if (impact > .4 && time - this.lastImpact > .1) {
         this.lastImpact = time;
         const hit = clamp(impact / 7);
-        events.push({ kind: 'impact', amount: (.3 + .7 * hit) * bayLevel * 1.15, pitch: bayDoppler });
-        events.push({ kind: 'grate', amount: (.15 + .5 * hit) * bayLevel, pitch: bayDoppler * .7 });
+        const [right, forward] = car.impactAt ?? [0, 0];
+        const where = location(carPoint(car, sin, cos, right, .05, forward), ear, motion);
+        const level = trackside ? spread(where.distance, 5) : 1;
+        events.push({ kind: 'impact', amount: (.3 + .7 * hit) * level * 1.15, pitch: bayDoppler, at: where.at, pan: where.pan });
+        events.push({ kind: 'grate', amount: (.15 + .5 * hit) * level, pitch: bayDoppler * .7, at: where.at, pan: where.pan });
       } else if (impact > .03 && speed > 4 && time - this.lastScrape > .055) {
         // Held against the barrier: a run of short metallic grinds, quicker and louder with speed.
         this.lastScrape = time;
-        events.push({ kind: 'grate', amount: (.08 + .22 * clamp(speed / 35)) * bayLevel,
-          pitch: bayDoppler * (.55 + .35 * clamp(speed / 35)) });
+        const [right, forward] = car.impactAt ?? [0, 0];
+        const where = location(carPoint(car, sin, cos, right, .05, forward), ear, motion);
+        events.push({ kind: 'grate', amount: (.08 + .22 * clamp(speed / 35)) * (trackside ? spread(where.distance, 5) : 1),
+          pitch: bayDoppler * (.55 + .35 * clamp(speed / 35)), at: where.at, pan: where.pan });
       }
       if (bump > .38 && time - this.lastChassis > .11) {
         this.lastChassis = time;
@@ -340,10 +356,10 @@ export class VehicleAcoustics {
       bayCrank: crank * bayDoppler,
       power: .024 + driven ** .74 * (.48 + .055 * revs),
       coast: .036 + idle + overdrive * (.116 + .10 * overrun),
-      tail: { pan: trackside ? rear.pan : cockpit ? .12 : 0, volume: Math.max(0, tailLevel),
+      tail: { pan: rear.pan, at: rear.at, volume: Math.max(0, tailLevel),
         shell: Math.max(760, (cockpit ? 2820 : 5760) + driven * 1460 - rear.distance * (trackside ? 33 : 0)),
         chest: 2.4 + driven * 2.2, pipe: .15 + driven * .12 },
-      bay: { pan: trackside ? front.pan : cockpit ? -.16 : .015, volume: Math.max(0, bayLevel),
+      bay: { pan: front.pan, at: front.at, volume: Math.max(0, bayLevel),
         runner: (460 + rpm * .066 + driven * 215) * bayDoppler,
         induction: driven * (.105 + .11 * revs), valves: .021 + (.04 * revs + .022 * overrun),
         shaft: turbine, blade: turbine * 6, turbo: .045 * this.shaft ** 1.35,

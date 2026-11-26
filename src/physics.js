@@ -105,7 +105,8 @@ function collide(car, p) {
     car.x += nx * depth;
     car.z += nz * depth;
     pushed[side] += depth;
-    impact = Math.max(impact, strike(car, ax, az, nx, nz, face.surface));
+    const hit = strike(car, ax, az, nx, nz, face.surface);
+    if (hit > impact) { impact = hit; car.impactAt = [right, forward]; }
   }
   // Gallery columns: a round footing against the body's box (closest point on the box).
   const { first, spacing, offset: columnOffset, radius } = GALLERY_COLUMNS;
@@ -128,7 +129,8 @@ function collide(car, p) {
       const depth = radius - distance;
       car.x += nx * depth;
       car.z += nz * depth;
-      impact = Math.max(impact, strike(car, ax, az, nx, nz, CONCRETE));
+      const hit = strike(car, ax, az, nx, nz, CONCRETE);
+      if (hit > impact) { impact = hit; car.impactAt = [right, forward]; }
     }
   }
   return impact;

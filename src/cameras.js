@@ -198,6 +198,8 @@ export class Cameras {
 export function listener(scene) {
   const dx = scene.target[0] - scene.eye[0];
   const dz = scene.target[2] - scene.eye[2];
-  const norm = Math.hypot(dx, dz) || 1;
-  return { x: scene.eye[0], y: scene.eye[1], z: scene.eye[2], rightX: dz / norm, rightZ: -dx / norm };
+  const dy = scene.target[1] - scene.eye[1];
+  const norm = Math.hypot(dx, dz) || 1, length = Math.hypot(dx, dy, dz) || 1;
+  return { x: scene.eye[0], y: scene.eye[1], z: scene.eye[2], rightX: dz / norm, rightZ: -dx / norm,
+    forwardX: dx / length, forwardY: dy / length, forwardZ: dz / length };
 }

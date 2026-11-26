@@ -28,6 +28,64 @@ function pan(context, output) {
   return node;
 }
 
+// Where a sound is: a stereo pan (speakers) or HRTF (headphones: also in front/behind and
+// above/below). Sounds feed `input`; only the active panner is connected, so the other costs
+// nothing. Positions are in listener space: metres right, up and forward of the camera.
+class Spatial {
+  constructor(context, output, mode) {
+    this.context = context;
+    this.output = output;
+    this.input = gain(context, null, 1);
+    this.stereo = context.createStereoPanner ? context.createStereoPanner() : null;
+    this.stereo?.connect(output);
+    this.hrtf = null;
+    if (context.createPanner) {
+      const node = context.createPanner();
+      node.panningModel = 'HRTF';
+      node.distanceModel = 'linear';
+      node.rolloffFactor = 0;      // distance levels come from acoustics.js
+      node.refDistance = 1;
+      node.maxDistance = 10000;
+      // The stereo panner sends a mono source at -3 dB to each side; HRTF at full level, plus ~1 dB
+      // from its filters. Trim
+      // so switching modes keeps the loudness (cockpit, audio lab: +2.9 LUFS untrimmed).
+      node.connect(gain(context, output, .61));
+      this.hrtf = node;
+    }
+    this.mode = null;
+    this.setMode(mode);
+  }
+
+  setMode(mode) {
+    if (mode === this.mode) return;
+    this.mode = mode;
+    this.input.disconnect();
+    this.input.connect(mode === 'hrtf' && this.hrtf ? this.hrtf : this.stereo ?? this.output);
+  }
+
+  place(at, pan, time = .03) {
+    const now = this.context.currentTime;
+    this.stereo?.pan.setTargetAtTime(pan, now, time);
+    if (!this.hrtf || !at) return;
+    const [x, y, z] = [at[0], at[1], -at[2]];   // Web Audio's listener faces -z
+    if (this.hrtf.positionX) {
+      this.hrtf.positionX.setTargetAtTime(x, now, time);
+      this.hrtf.positionY.setTargetAtTime(y, now, time);
+      this.hrtf.positionZ.setTargetAtTime(z, now, time);
+    } else this.hrtf.setPosition?.(x, y, z);
+  }
+
+  disconnect() {   // detach from the mix (audio-lab solo renders)
+    this.stereo?.disconnect();
+    this.hrtf?.disconnect();
+  }
+
+  release() {
+    this.input.disconnect();
+    this.disconnect();
+  }
+}
+
 function oscillator(context, shape, frequency, output, when = 0) {
   const node = context.createOscillator();
   if (typeof shape === 'string') node.type = shape;
@@ -103,14 +161,14 @@ function loopNoise(context, buffer, output, phase) {
   return node;
 }
 
-function makeTire(context, output, noise, index) {
-  const position = pan(context, output);
-  const rolling = gain(context, position);
-  const grains = gain(context, position);
-  const crush = gain(context, position);
-  const wet = gain(context, position);
-  const scrub = gain(context, position);
-  const contact = gain(context, position, 1);   // snow contact worklet channel (contact-voice.js)
+function makeTire(context, output, noise, index, mode) {
+  const position = new Spatial(context, output, mode);
+  const rolling = gain(context, position.input);
+  const grains = gain(context, position.input);
+  const crush = gain(context, position.input);
+  const wet = gain(context, position.input);
+  const scrub = gain(context, position.input);
+  const contact = gain(context, position.input, 1);   // snow contact worklet channel (contact-voice.js)
   const tread = filter(context, 'bandpass', 280, rolling, .79);
   const grain = filter(context, 'bandpass', 1050, grains, 1.24);
   const crushing = filter(context, 'bandpass', 355, crush, 2.24);
@@ -181,8 +239,9 @@ export class RallyAudio {
     limiter.connect(master);
 
     const stage = gain(context, limiter);
-    const tailPan = pan(context, stage);
-    const tailLevel = gain(context, tailPan);
+    const spatial = this.spatial ?? 'stereo';
+    const tailPan = new Spatial(context, stage, spatial);
+    const tailLevel = gain(context, tailPan.input);
     const shell = filter(context, 'lowpass', 5100, tailLevel);
     const chest = filter(context, 'peaking', 148, shell, .83);
     const motor = filter(context, 'highpass', 24, chest);
@@ -208,8 +267,8 @@ export class RallyAudio {
     const powerGain = gain(context, motor);
     const coastGain = gain(context, motor);
 
-    const bayPan = pan(context, stage);
-    const bayLevel = gain(context, bayPan);
+    const bayPan = new Spatial(context, stage, spatial);
+    const bayLevel = gain(context, bayPan.input);
     const intake = gain(context, bayLevel, 1.6);
     const runnerGain = gain(context, bayLevel);
     const runner = filter(context, 'bandpass', 590, runnerGain, .86);
@@ -240,7 +299,7 @@ export class RallyAudio {
     const windGain = gain(context, windPan);
     const wind = filter(context, 'lowpass', 640, windGain);
     loopNoise(context, noise, filter(context, 'highpass', 87, wind), .78);
-    const tires = Array.from({ length: 4 }, (_, index) => makeTire(context, stage, noise, index));
+    const tires = Array.from({ length: 4 }, (_, index) => makeTire(context, stage, noise, index, spatial));
 
     Object.assign(this, {
       context, master, limiter, stage, tailPan, tailLevel, shell, chest, motor, pipeGain, gallery,
@@ -357,13 +416,13 @@ export class RallyAudio {
     set(this.powerGain.gain, mix.power, .018);
     set(this.coastGain.gain, mix.coast, .032);
     set(this.tailLevel.gain, tail.volume, .027);
-    set(this.tailPan.pan, tail.pan, .027);
+    this.tailPan.place(tail.at, tail.pan, .027);
     set(this.shell.frequency, tail.shell, .064);
     set(this.chest.gain, tail.chest, .082);
     set(this.pipeGain.gain, tail.pipe, .074);
 
     set(this.bayLevel.gain, bay.volume, .027);
-    set(this.bayPan.pan, bay.pan, .033);
+    this.bayPan.place(bay.at, bay.pan, .033);
     set(this.runnerGain.gain, bay.induction, .027);
     set(this.runner.frequency, bay.runner, .06);
     set(this.induction.frequency, mix.bayCrank, .017);
@@ -401,7 +460,7 @@ export class RallyAudio {
       const tire = this.tires[index];
       const wheel = mix.tires[index];
       if (!wheel) continue;
-      set(tire.position.pan, wheel.pan, .028);
+      tire.position.place(wheel.at, wheel.pan, .028);
       set(tire.source.playbackRate, wheel.playRate, .024);
       set(tire.tread.frequency, wheel.lowCut);
       set(tire.grain.frequency, wheel.grainCut);
@@ -436,8 +495,11 @@ export class RallyAudio {
     if (event.amount < .001) return;
     const context = this.context;
     const shape = audioBursts[event.kind];
-    const output = event.wheel !== undefined ? this.tires[event.wheel].position
-      : event.kind === 'crack' ? this.motor : this.bayPan;
+    // A sound with its own place (a barrier hit at that corner) gets a panner of its own.
+    const own = event.at ? new Spatial(context, this.stage, this.spatial ?? 'stereo') : null;
+    own?.place(event.at, event.pan ?? 0, .001);
+    const output = own ? own.input : event.wheel !== undefined ? this.tires[event.wheel].position.input
+      : event.kind === 'crack' ? this.motor : this.bayPan.input;
     const level = gain(context, output);
     const texture = filter(context, 'bandpass', shape.cut * event.pitch, level, shape.q);
     const source = context.createBufferSource();
@@ -448,14 +510,21 @@ export class RallyAudio {
     level.gain.exponentialRampToValueAtTime(.0001, now + shape.duration);
     texture.frequency.exponentialRampToValueAtTime(shape.end * event.pitch, now + shape.duration);
     source.start(now, shape.offset, shape.duration);
-    source.onended = () => { texture.disconnect(); level.disconnect(); };
+    source.onended = () => { texture.disconnect(); level.disconnect(); own?.release(); };
+  }
+
+  // 'stereo' (speakers) or 'hrtf' (headphones).
+  setSpatial(mode) {
+    this.spatial = mode === 'hrtf' ? 'hrtf' : 'stereo';
+    if (!this.tailPan) return;
+    for (const node of [this.tailPan, this.bayPan, ...this.tires.map(tire => tire.position)]) node.setMode(this.spatial);
   }
 
   lift(now, magnitude, doppler) {
     if (magnitude < .002) return;
     const context = this.context;
-    const air = gain(context, this.bayPan);
-    const flutter = gain(context, this.bayPan);
+    const air = gain(context, this.bayPan.input);
+    const flutter = gain(context, this.bayPan.input);
     const airFilter = filter(context, 'bandpass', 2570 * doppler, air, .78);
     const throat = filter(context, 'bandpass', 1510 * doppler, flutter, 1.65);
     const source = context.createBufferSource();

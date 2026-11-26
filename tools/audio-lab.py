@@ -33,6 +33,7 @@ window.renderTrace = async (trace, options) => {
   const context = new OfflineAudioContext(2, Math.ceil((count / 60 + .6) * %d), %d);
   const audio = new RallyAudio();
   audio.physicalEngine = !options.legacy;
+  audio.setSpatial(options.spatial);
   if (options.dry) audio.reverb = false;
   audio.createGraph(context);
   const engine = (await audio.ready) || audio.engineError || false;
@@ -45,9 +46,15 @@ window.renderTrace = async (trace, options) => {
     for (const node of [audio.tailPan, audio.bayPan, audio.windPan]) node.disconnect();
     for (const space of audio.spaces) space.room.disconnect();
   }
+  // Cockpit: the driver's eye (left seat), looking along the car.
+  const seat = frame => {
+    const s = Math.sin(frame.heading), c = Math.cos(frame.heading);
+    return { eye: [frame.x - .36 * c - .3 * s, frame.y + .65, frame.z + .36 * s - .3 * c],
+      rightX: c, rightZ: -s, forwardX: s, forwardY: 0, forwardZ: c };
+  };
   const listener = frame => options.view === 'trackside'
     ? { eye: options.post, rightX: options.right[0], rightZ: options.right[1] }
-    : { eye: frame.eye, rightX: frame.rightX, rightZ: frame.rightZ };
+    : options.view === 'cockpit' ? seat(frame) : { eye: frame.eye, rightX: frame.rightX, rightZ: frame.rightZ };
   const settings = { trackside: options.view === 'trackside', cockpit: options.view === 'cockpit' };
   const quantum = 128 / context.sampleRate;
   let previous = -1;
@@ -260,6 +267,7 @@ def main():
     parser.add_argument("--legacy", action="store_true", help="render the v1.5 periodic-wave engine")
     parser.add_argument("--solo", choices=["engine", "tires"], help="engine: mute tyres, wind, driveline; tires: tyres only")
     parser.add_argument("--dry", action="store_true", help="no late reverb sends")
+    parser.add_argument("--spatial", default="stereo", choices=["stereo", "hrtf"], help="hrtf: the headphones (3D sound) setting")
     args = parser.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -269,12 +277,12 @@ def main():
     begin = int(args.start * 60)
     end = begin + int(args.seconds * 60) if args.seconds else None
     trace["frames"] = trace["frames"][begin:end]
-    options = {"view": args.view, "legacy": args.legacy, "solo": args.solo, "dry": args.dry}
+    options = {"view": args.view, "legacy": args.legacy, "solo": args.solo, "dry": args.dry, "spatial": args.spatial}
     if args.view == "trackside":
         mid = trace["frames"][len(trace["frames"]) // 2]
         options["post"] = [mid["x"] + mid["rightX"] * 7, mid["y"] + 1.6, mid["z"] + mid["rightZ"] * 7]
         options["right"] = [-mid["rightZ"], mid["rightX"]]
-    name = args.name or (("sweep" if args.sweep else trace.get("line", "run")) + "-" + args.view + ("-legacy" if args.legacy else "") + ("-" + args.solo if args.solo else "") + ("-dry" if args.dry else ""))
+    name = args.name or (("sweep" if args.sweep else trace.get("line", "run")) + "-" + args.view + ("-legacy" if args.legacy else "") + ("-" + args.solo if args.solo else "") + ("-dry" if args.dry else "") + ("-hrtf" if args.spatial == "hrtf" else ""))
     wall = time.time()
     audio, stats = render(trace, options)
     write_wav(out / f"{name}.wav", audio)

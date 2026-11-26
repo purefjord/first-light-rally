@@ -54,6 +54,16 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b
   replay cameras use geometric `location()` pans; chase and cockpit use fixed pans (tyres
   +/-.53 and +/-.62, tail 0/.12, bay .015/-.16) that ignore yaw, and every transient (impact,
   shift, lift) plays from the bay panner. StereoPanner only: no front/back cue.
+  **Fixed (2026-11-27), user chose "both, with a setting":** `location()` now returns listener-
+  space `at` [right, up, forward] (listener() in cameras.js carries the camera's forward), and
+  every view uses the geometric pan (tail, bay, tyres). Barrier hits and scrapes play from the
+  corner that hit (`car.impactAt`, car-local, set by physics with the impact). audio.js `Spatial`:
+  input gain into either a StereoPanner or an HRTF PannerNode (rolloff 0, levels stay in
+  acoustics.js; only the active one is connected), trimmed .61 so the modes match in loudness
+  (cockpit -14.2 vs -13.98 LUFS). Settings: "Headphones (3D sound)" (`preferences.headphones`,
+  `audio.setSpatial`). audio-lab: `--spatial hrtf`, and `--view cockpit` now listens from the
+  driver's eye. Test: test-audio.mjs "sounds come from where their sources are". Listening
+  set (chase before/now, cockpit speakers/headphones) sent to the user.
 - **2026-11-26 (gaps)** — User asked for a check of panel and window gaps. Door/bonnet shut lines,
   the wiper cowl band and the rear-glass seal are intended. Real defects, fixed in `glazing()`:
   the A and C pillar tubes ended on the `onBelt` glass line 2-3 cm above the deck with open ends

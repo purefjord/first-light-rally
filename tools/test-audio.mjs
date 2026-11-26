@@ -1,8 +1,39 @@
 // Audio DSP regression tests (Node, no browser): node --test tools/test-audio.mjs
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { VehicleAcoustics } from '../src/acoustics.js';
+import { listener } from '../src/cameras.js';
+import { createCar } from '../src/physics.js';
 import { impulse } from '../src/reverb.js';
 import { createEngine } from './engine-bench.mjs';
+
+// A point given in the car's own frame (m right, up, forward of its centre), in world space.
+function onCar(car, right, up, forward) {
+  const sin = Math.sin(car.heading), cos = Math.cos(car.heading);
+  return [car.x + right * cos + forward * sin, car.y + up, car.z - right * sin + forward * cos];
+}
+
+test('sounds come from where their sources are, seen from the camera', () => {
+  const car = createCar(200);
+  const chase = listener({ eye: onCar(car, 0, 1.6, -6), target: onCar(car, 0, .5, 0) });
+  const behind = new VehicleAcoustics().sample(car, chase, 1 / 60, 0);
+  assert.ok(behind.tail.at[2] > 3 && behind.tail.at[1] < 0, 'exhaust ahead of and below the camera');
+  assert.ok(behind.tail.pan > 0 && behind.tail.pan < .2, `exhaust a little right (${behind.tail.pan})`);
+  assert.ok(behind.tires[0].pan < 0 && behind.tires[1].pan > 0, 'left wheels left, right wheels right');
+  assert.ok(Math.abs(behind.tires[0].pan) < .3, 'from 6 m back the wheels are not hard-panned');
+  // The car turned 40 degrees to the right under the same camera: its tail swings left.
+  const turned = { ...car, heading: car.heading + .7 };
+  const yawed = new VehicleAcoustics().sample(turned, chase, 1 / 60, 0);
+  assert.ok(yawed.tail.pan < behind.tail.pan - .15, `tail swings across (${behind.tail.pan} to ${yawed.tail.pan})`);
+  // From the driver's seat: engine ahead, exhaust and rear-right wheel behind, that wheel right.
+  const seat = onCar(car, -.36, .65, -.3);
+  const cockpit = listener({ eye: seat, target: onCar(car, -.36, .6, 10) });
+  const inside = new VehicleAcoustics().sample(car, cockpit, 1 / 60, 0, { cockpit: true });
+  assert.ok(inside.bay.at[2] > .8, 'engine in front');
+  assert.ok(inside.tail.at[2] < -1, 'exhaust behind');
+  assert.ok(inside.tires[3].at[2] < 0 && inside.tires[3].pan > .3, 'rear-right wheel behind and to the right');
+  assert.ok(inside.tires[0].pan < 0, 'front-left wheel to the left');
+});
 
 const rate = 48000;
 const level = samples => 10 * Math.log10(samples.reduce((sum, v) => sum + v * v, 0) / samples.length + 1e-30);

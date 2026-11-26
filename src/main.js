@@ -23,7 +23,7 @@ const ui = Object.fromEntries([
   'split-time', 'split-delta', 'attempt-status', 'countdown', 'finish-time', 'finish-splits',
   'finish-note', 'finish-tag', 'replay-time', 'replay-seek', 'replay-pause', 'replay-shot',
   'replay-camera', 'replay-chapters', 'replay-telemetry', 'replay-telemetry-toggle', 'telemetry-wheels',
-  'quality', 'volume', 'volume-value', 'notes', 'motion', 'haptics',
+  'quality', 'volume', 'volume-value', 'notes', 'motion', 'haptics', 'headphones',
   'inspection-corners', 'inspection-load', 'inspection-travel',
   'split-one', 'split-two', 'world'
 ].map(id => [id, byId(id)]));
@@ -192,6 +192,7 @@ function initialize() {
     ui.notes.checked = preferences.notes;
     ui.motion.checked = preferences.motion === 'reduced';
     ui.haptics.checked = preferences.haptics;
+    ui.headphones.checked = preferences.headphones;
     keys.clear();
     enter('settings');
     byId('settings-done').focus({ preventScroll: true });
@@ -495,6 +496,11 @@ function initialize() {
     preferences.motion = ui.motion.checked ? 'reduced' : 'full';
     writePreferences(preferences);
   });
+  ui.headphones.addEventListener('change', () => {
+    preferences.headphones = ui.headphones.checked;
+    audio.setSpatial(preferences.headphones ? 'hrtf' : 'stereo');
+    writePreferences(preferences);
+  });
   ui.haptics.addEventListener('change', () => {
     preferences.haptics = ui.haptics.checked;
     if (!preferences.haptics) rumble.release();
@@ -720,15 +726,16 @@ function initialize() {
       const input = inputs();
       accumulator += dt;
       // Barrier hits last one physics step: keep the frame's hardest for sound and rumble.
-      let impact = 0;
+      let impact = 0, impactAt = null;
       while (phase === 'running' && accumulator >= STEP) {
         runStep(input);
-        impact = Math.max(impact, car.impact || 0);
+        if ((car.impact || 0) > impact) { impact = car.impact; impactAt = car.impactAt; }
         accumulator -= STEP;
       }
       if (phase === 'running') {
         displayed = interpolatePose(previous, car, accumulator / STEP);
         displayed.impact = impact;
+        displayed.impactAt = impactAt;
       }
       if (clock > .78) ui.countdown.hidden = true;
     } else if (phase === 'replay') {
@@ -999,6 +1006,7 @@ function initialize() {
     });
   }
 
+  audio.setSpatial(preferences.headphones ? 'hrtf' : 'stereo');
   applySound();
   byId('fullscreen').hidden = typeof byId('game').requestFullscreen !== 'function';
   show();
