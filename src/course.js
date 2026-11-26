@@ -6,6 +6,27 @@ export const COURSE_MIN = -32;
 export const COURSE_MAX = 3064;
 export const GALLERY = { start: 570, end: 702 };
 export const WET = { start: 714, end: 814 };
+export const VIADUCT = { start: 1128, end: 1406 };
+
+// Roadside barriers. This is the gameplay truth: physics.js collides with them and
+// environment.js draws them from the same data.
+// W-beam guardrails as [start s, end s, side]. The beam's back sits RAIL_BACK from the centre
+// line and its crest (the face a car meets) 83 mm nearer; the ends ramp down over 7 m and flare.
+export const RAILS = [
+  [80, 311, 1], [446, 570, 1], [797, 852, -1], [928, 1067, -1], [1224, 1412, 1],
+  [VIADUCT.start, VIADUCT.end, -1], [1550, 1741, 1], [1828, 1988, -1], [2030, 2192, 1], [2270, 2437, 1],
+  [2632, 2800, -1], [2898, 3046, -1],
+];
+export const RAIL_BACK = 4.84;
+export const RAIL_FACE = RAIL_BACK - .083;
+export function railEnds(s, lo, hi) {
+  const ramp = Math.min(smooth(lo, lo + 7, s), 1 - smooth(hi - 7, hi, s));
+  return { drop: -.78 * (1 - ramp), flare: .7 * (1 - ramp) * (1 - ramp) };
+}
+// Avalanche gallery: the kerb in front of the mountain-side wall (left), and the columns on the
+// open side (right) with their footings, one every 9 m.
+export const GALLERY_WALL = 5.13;
+export const GALLERY_COLUMNS = { first: GALLERY.start + 4.45, spacing: 9, offset: 5.25, radius: .48 };
 export const ROAD_JOINTS = [
   { s: GALLERY.start + 1.25, skew: .086, width: .065, contactHalfLength: .32, depth: .0027 },
   { s: GALLERY.start + 36.5, skew: -.062, width: .048, contactHalfLength: .29, depth: .0017 },

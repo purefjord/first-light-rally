@@ -13,6 +13,19 @@ Owed by the user: M11 verdict; ear verdict on the engine pack; verdict on trees 
 Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b,m5c,m6a,m6b,m6c,m6d,m6f,m7a,m7b,m11}/` (m2 = before M3).
 
 ## Session log
+- **2026-11-26 (barriers)** — User: collisions with the walls and roadside barriers didn't work.
+  Physics had no barriers at all, only the soft snow-verge spring past width + 0.7 m, so the car
+  ploughed through guardrails. The layout is now gameplay data in `course.js` (`RAILS`,
+  `RAIL_FACE` 4.76 m = beam crest, `railEnds`, `VIADUCT`, `GALLERY_WALL` 5.13 kerb,
+  `GALLERY_COLUMNS`); environment.js draws from it. `physics.js` `collide()`: 10 body-outline
+  points against the rail and wall faces (rail ends that have ramped below -0.45 m are ridden
+  over), plus a box-versus-circle test for the gallery columns. Response: push-out plus a
+  rigid-body impulse at the contact point (steel e .22 mu .32, concrete e .28 mu .45), so a
+  glancing hit scrapes and turns and a steep one bounces. Nothing changes without penetration:
+  run times bit-identical. `car.impact` (m/s) is the frame's peak in main.js, giving an
+  'impact' thud plus metallic bite, a grind while scraping, and a held rumble. Tests in
+  test-runs.mjs (mutation-checked). Real browser: pinned to the rail at 111 km/h, the centre
+  holds at 3.84 m; it runs off into the snow where the rail ends.
 - **2026-11-26 (clean start, lift-off)** — User: "the car should look clean at the start" and
   "the sound when you lift off is horrible". **Grime:** `carGrime(s)` started at 0.3 ("already
   sprayed"); now 0 at the line, 0.42(1-e^(-s/700)) + 0.12 s/3000 + meltwater 0.14, the same

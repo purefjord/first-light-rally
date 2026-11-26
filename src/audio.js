@@ -152,6 +152,7 @@ export const audioBursts = {
   lash: { cut: 482, end: 129, q: 2.01, duration: .105, hit: .0037, offset: .82 },
   pad: { cut: 1120, end: 590, q: .81, duration: .066, hit: .008, offset: .21 },
   grate: { cut: 2060, end: 420, q: 2.28, duration: .071, hit: .0019, offset: .92 },
+  impact: { cut: 300, end: 68, q: .82, duration: .27, hit: .0018, offset: .12 },   // body into a barrier
 };
 
 export class RallyAudio {

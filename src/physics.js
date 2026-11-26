@@ -1,4 +1,4 @@
-import { contact, GALLERY, roadTexture, sample } from './course.js';
+import { contact, GALLERY, GALLERY_COLUMNS, GALLERY_WALL, RAILS, RAIL_FACE, railEnds, roadTexture, sample } from './course.js';
 
 export const STEP = 1 / 120;
 export const WHEEL_RADIUS = 0.325;
@@ -38,6 +38,101 @@ const RADIANS_TO_RPM = 60 / (2 * Math.PI);
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const unit = value => clamp(value, 0, 1);
 const approach = (value, target, step) => value + clamp(target - value, -step, step);
+const YAW_INERTIA = 1690;
+
+// ---- Barriers: guardrails, the gallery wall and its columns are solid ----------------------
+// The body is sampled at points round its outline (right, forward from the centre, metres).
+// A point inside a barrier gets a rigid-body impulse at that point, so a glancing hit scrapes
+// along and turns the car while a square one bounces it back, plus a push out of the barrier.
+const BODY_POINTS = [2.02, 1.2, 0, -1.2, -2.0].flatMap(forward => [[-.92, forward], [.92, forward]]);
+const BODY = { halfWidth: .92, front: 2.1, rear: -2.08 };
+const STEEL = { restitution: .22, friction: .32 };      // W-beam: gives, then scrapes
+const CONCRETE = { restitution: .28, friction: .45 };
+const NEAREST_FACE = Math.min(RAIL_FACE, GALLERY_WALL, GALLERY_COLUMNS.offset - GALLERY_COLUMNS.radius);
+const BODY_REACH = Math.hypot(.92, 2.1);
+
+function barrierFace(s, side) {
+  if (side < 0 && s >= GALLERY.start && s < GALLERY.end) return { at: GALLERY_WALL, surface: CONCRETE };
+  for (const [lo, hi, railSide] of RAILS) {
+    if (side !== railSide || s < lo || s >= hi) continue;
+    const { drop, flare } = railEnds(s, lo, hi);
+    // Where the end has ramped down into the snow the car rides over it.
+    return drop < -.45 ? null : { at: RAIL_FACE + flare, surface: STEEL };
+  }
+  return null;
+}
+
+function applyImpulse(car, ax, az, jx, jz) {
+  car.vx += jx / MASS;
+  car.vz += jz / MASS;
+  car.yawRate += (jx * az - jz * ax) / YAW_INERTIA;
+}
+
+// Contact at body point a (world offset from the car centre) against a barrier whose normal n
+// points back toward the road. Returns the speed change (m/s) the hit caused.
+function strike(car, ax, az, nx, nz, surface) {
+  const vn = (car.vx + car.yawRate * az) * nx + (car.vz - car.yawRate * ax) * nz;
+  if (vn >= 0) return 0;
+  const arm = nx * az - nz * ax;
+  const jn = -(1 + surface.restitution) * vn / (1 / MASS + arm * arm / YAW_INERTIA);
+  applyImpulse(car, ax, az, jn * nx, jn * nz);
+  const tx = -nz, tz = nx;
+  const vt = (car.vx + car.yawRate * az) * tx + (car.vz - car.yawRate * ax) * tz;
+  const tangentArm = tx * az - tz * ax;
+  const limit = surface.friction * jn;
+  const jt = clamp(-vt / (1 / MASS + tangentArm * tangentArm / YAW_INERTIA), -limit, limit);
+  applyImpulse(car, ax, az, jt * tx, jt * tz);
+  return Math.hypot(jn, jt) / MASS;
+}
+
+// Resolves body contacts with the barriers near road position p (a contact() result for the car
+// centre). Changes nothing unless some part of the body is inside a barrier; returns the impact
+// speed change (0 for none).
+function collide(car, p) {
+  if (Math.abs(p.offset) + BODY_REACH < NEAREST_FACE) return 0;
+  const sin = Math.sin(car.heading), cos = Math.cos(car.heading);
+  let impact = 0;
+  const pushed = { [-1]: 0, [1]: 0 };
+  for (const [right, forward] of BODY_POINTS) {
+    const ax = cos * right + sin * forward, az = -sin * right + cos * forward;
+    const offset = p.offset + ax * p.rx + az * p.rz;
+    const side = Math.sign(offset);
+    const face = barrierFace(p.s + ax * p.tx + az * p.tz, side);
+    if (!face) continue;
+    const depth = Math.abs(offset) - face.at - pushed[side];
+    if (depth <= 0) continue;
+    const nx = -side * p.rx, nz = -side * p.rz;
+    car.x += nx * depth;
+    car.z += nz * depth;
+    pushed[side] += depth;
+    impact = Math.max(impact, strike(car, ax, az, nx, nz, face.surface));
+  }
+  // Gallery columns: a round footing against the body's box (closest point on the box).
+  const { first, spacing, offset: columnOffset, radius } = GALLERY_COLUMNS;
+  if (p.offset + BODY_REACH > columnOffset - radius && p.s > GALLERY.start - 3 && p.s < GALLERY.end + 3) {
+    const nearest = Math.round((p.s - first) / spacing);
+    for (let k = nearest - 1; k <= nearest + 1; k++) {
+      const s = first + k * spacing;
+      if (s < GALLERY.start || s >= GALLERY.end) continue;
+      const column = sample(s);
+      const cx = column.x + column.rx * columnOffset - car.x, cz = column.z + column.rz * columnOffset - car.z;
+      const localRight = cx * cos - cz * sin, localForward = cx * sin + cz * cos;
+      const right = clamp(localRight, -BODY.halfWidth, BODY.halfWidth);
+      const forward = clamp(localForward, BODY.rear, BODY.front);
+      const ax = cos * right + sin * forward, az = -sin * right + cos * forward;
+      let dx = ax - cx, dz = az - cz;
+      let distance = Math.hypot(dx, dz);
+      if (distance >= radius) continue;
+      if (distance < 1e-6) { dx = -column.rx; dz = -column.rz; distance = 0; } // centre inside: out toward the road
+      const nx = distance > 0 ? dx / distance : dx, nz = distance > 0 ? dz / distance : dz;
+      const depth = radius - distance;
+      car.x += nx * depth;
+      car.z += nz * depth;
+      impact = Math.max(impact, strike(car, ax, az, nx, nz, CONCRETE));
+    }
+  }
+  return impact;
+}
 
 export function createCar(startS = 0) {
   return resetCar({ wheels: wheelLayout.map(() => ({})) }, startS);
@@ -59,7 +154,7 @@ export function resetCar(car, s = 0, offset = 0) {
     forwardAcceleration: 0, lateralAcceleration: 0, verticalAcceleration: 0, absPulse: 0,
     throttle: 0, brake: 0, handbrake: 0, steer: 0, steeringInput: 0,
     gear: 1, rpm: 970, boost: 0, load: 0, shift: false, shiftTime: 0,
-    reverseTimer: 0, onRoad: Math.abs(offset) <= road.width,
+    reverseTimer: 0, impact: 0, onRoad: Math.abs(offset) <= road.width,
     covered: s >= GALLERY.start && s < GALLERY.end && Math.abs(offset) <= road.width + 0.55,
   });
 
@@ -371,7 +466,7 @@ export function stepCar(car, input, dt = STEP) {
   car.y += car.vy * dt;
   car.pitchRate += (torquePitch / 1650 - 0.25 * car.pitchRate) * dt;
   car.rollRate += (torqueRoll / 620 - 0.28 * car.rollRate) * dt;
-  car.yawRate += torqueYaw / 1690 * dt;
+  car.yawRate += torqueYaw / YAW_INERTIA * dt;
   car.pitch += car.pitchRate * dt;
   car.roll += car.rollRate * dt;
   car.heading += car.yawRate * dt;
@@ -401,6 +496,10 @@ export function stepCar(car, input, dt = STEP) {
   car.vz += accelZ * dt;
   car.x += car.vx * dt;
   car.z += car.vz * dt;
+  car.impact = 0;
+  if (Math.abs(center.offset) + BODY_REACH + Math.hypot(car.vx, car.vz) * dt * 2 >= NEAREST_FACE) {
+    car.impact = collide(car, contact(car.x, car.z, center.s));
+  }
   car.speed = Math.hypot(car.vx, car.vz);
   const poseSin = Math.sin(car.heading);
   const poseCos = Math.cos(car.heading);

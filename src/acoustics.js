@@ -153,6 +153,8 @@ export class VehicleAcoustics {
     this.liftReady = false;
     this.lastLift = -1;
     this.lastChassis = -1;
+    this.lastImpact = -1;
+    this.lastScrape = -1;
     this.lastWater = [-1, -1, -1, -1];
     this.lastJoint = [-1, -1, -1, -1];
     this.lastSnow = [-1, -1, -1, -1];
@@ -297,6 +299,19 @@ export class VehicleAcoustics {
           this.lastWater[index] = time;
         }
         if (tire.bump > .37 && (previousTire?.bump ?? 0) < .37) bump = Math.max(tire.bump, bump);
+      }
+      // Barrier hit (physics impulse, m/s): a heavy body thud, and a metallic bite on top.
+      const impact = car.impact || 0;
+      if (impact > .4 && time - this.lastImpact > .1) {
+        this.lastImpact = time;
+        const hit = clamp(impact / 7);
+        events.push({ kind: 'impact', amount: (.3 + .7 * hit) * bayLevel * 1.15, pitch: bayDoppler });
+        events.push({ kind: 'grate', amount: (.15 + .5 * hit) * bayLevel, pitch: bayDoppler * .7 });
+      } else if (impact > .03 && speed > 4 && time - this.lastScrape > .055) {
+        // Held against the barrier: a run of short metallic grinds, quicker and louder with speed.
+        this.lastScrape = time;
+        events.push({ kind: 'grate', amount: (.08 + .22 * clamp(speed / 35)) * bayLevel,
+          pitch: bayDoppler * (.55 + .35 * clamp(speed / 35)) });
       }
       if (bump > .38 && time - this.lastChassis > .11) {
         this.lastChassis = time;

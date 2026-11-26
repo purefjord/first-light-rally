@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Cameras, wetMirrorPlane } from '../src/cameras.js';
-import { COURSE_LENGTH, ROAD_HALF_WIDTH, SECTORS, sample } from '../src/course.js';
+import { COURSE_LENGTH, GALLERY_COLUMNS, GALLERY_WALL, RAIL_FACE, ROAD_HALF_WIDTH, SECTORS, contact, sample } from '../src/course.js';
 import { FrameBudget } from '../src/frame-budget.js';
 import { ControllerRumble, rumbleLevels } from '../src/haptics.js';
 import { INSPECTION_WHEELS, InspectionRig } from '../src/inspection.js';
-import { STEP, createCar } from '../src/physics.js';
+import { STEP, WHEEL_RADIUS, createCar, resetCar, stepCar } from '../src/physics.js';
 import { reflectPoint } from '../src/reflections.js';
 import { modelMatrix } from '../src/renderer.js';
 import { REPLAY_HZ, Tape, checkGate, copyPose, newAttempt, recoveryDistance } from '../src/run.js';
@@ -22,6 +22,67 @@ function offsetGate(s, distance, offset = 0) {
     z: gate.z + gate.tz * distance + gate.rz * offset,
   };
 }
+
+// Launches the car at `speed` m/s, turned `angle` rad off the road heading, and drives on at part
+// throttle. Returns the furthest any body corner got to each side, the largest impact and the
+// final state.
+function crash(s, offset, angle, speed, seconds = 2.5, each = () => {}) {
+  const car = resetCar(createCar(), s, offset);
+  car.heading += angle;
+  car.vx = Math.sin(car.heading) * speed;
+  car.vz = Math.cos(car.heading) * speed;
+  car.gear = 3;
+  for (const wheel of car.wheels) wheel.angularVelocity = speed / WHEEL_RADIUS;
+  const reach = { left: 0, right: 0 };
+  let impact = 0;
+  for (let i = 0; i < seconds / STEP; i++) {
+    stepCar(car, { throttle: .35, brake: 0, steer: 0 }, STEP);
+    impact = Math.max(impact, car.impact);
+    each(car);
+    const sin = Math.sin(car.heading), cos = Math.cos(car.heading);
+    for (const [r, f] of [[-.92, 2.0], [.92, 2.0], [-.92, -2.0], [.92, -2.0]]) {
+      const corner = contact(car.x + cos * r + sin * f, car.z - sin * r + cos * f, car.s);
+      reach.right = Math.max(reach.right, corner.offset);
+      reach.left = Math.max(reach.left, -corner.offset);
+    }
+  }
+  return { car, reach, impact };
+}
+
+test('guardrails stop the car: a glancing hit scrapes along, a steep one bounces back', () => {
+  const glancing = crash(200, 2, .3, 26);
+  assert.ok(glancing.impact > 1, 'the hit is reported');
+  assert.ok(glancing.reach.right < RAIL_FACE + .06, `body reached ${glancing.reach.right} past the rail face`);
+  assert.ok(glancing.car.speed > 13, 'a glancing hit keeps most of the speed');
+  assert.ok(Math.abs(glancing.car.offset) < RAIL_FACE, 'the car stays on the road side');
+  const steep = crash(250, 1, 1.0, 22);
+  assert.ok(steep.reach.right < RAIL_FACE + .06, `body reached ${steep.reach.right} past the rail face`);
+  assert.ok(steep.impact > glancing.impact, 'a steeper hit is harder');
+  // Without a rail (right shoulder, s 311-446) the car runs off into the snow as before.
+  const open = crash(380, 2, .3, 26);
+  assert.ok(open.reach.right > RAIL_FACE + .5 && open.impact === 0);
+});
+
+test('the gallery wall and its columns are solid', () => {
+  const wall = crash(620, -2, -.35, 24);
+  assert.ok(wall.reach.left < GALLERY_WALL + .06, `body reached ${wall.reach.left} into the wall`);
+  assert.ok(wall.impact > 1);
+  // Aimed at a column on the open side: the body may glance off and slip through the 9 m gap to
+  // the next one, but never overlaps a column's footing.
+  const s = GALLERY_COLUMNS.first + GALLERY_COLUMNS.spacing * 4;
+  const column = sample(s);
+  const centre = [column.x + column.rx * GALLERY_COLUMNS.offset, column.z + column.rz * GALLERY_COLUMNS.offset];
+  let closest = Infinity;
+  const { impact } = crash(s - 8.4, 2.2, .36, 20, 1.5, car => {
+    const dx = centre[0] - car.x, dz = centre[1] - car.z;
+    const sin = Math.sin(car.heading), cos = Math.cos(car.heading);
+    const right = dx * cos - dz * sin, forward = dx * sin + dz * cos;
+    const outside = Math.hypot(Math.max(0, Math.abs(right) - .92), Math.max(0, forward - 2.1, -2.08 - forward));
+    closest = Math.min(closest, outside);
+  });
+  assert.ok(impact > 1, 'the column is hit');
+  assert.ok(closest > GALLERY_COLUMNS.radius - .06, `body came within ${closest} m of the column centre`);
+});
 
 test('timing accepts ordered forward crossings within the road', () => {
   const attempt = newAttempt();

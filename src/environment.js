@@ -6,6 +6,7 @@ import { spindriftAnchors } from './spindrift.js';
 import {
   COURSE_MIN, COURSE_MAX, COURSE_LENGTH, ROAD_HALF_WIDTH, GALLERY, WET, FENCE, SECTORS,
   ROAD_JOINTS, DRAIN_GRATES, sample, samples, wetEdge, roadHeight, roadPoint, roadJointS, smooth,
+  VIADUCT, RAILS, RAIL_BACK, railEnds, GALLERY_COLUMNS,
 } from './course.js';
 
 const CONCRETE = '#a4a6a1';
@@ -21,7 +22,6 @@ const mix = (a, b, t) => a + (b - a) * t;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const CLOSE_LAND = { left: -192, right: 1152, back: -192, front: 1152 };
 const MIDDLE_LAND = { left: -1536, right: 2304, back: -1536, front: 2304 };
-const VIADUCT = { start: 1128, end: 1406 };
 const LAND_CUTS = [
   { left: 420, right: 636, back: 756, front: 1032 },
   { left: 360, right: 576, back: 216, front: 564 }
@@ -570,12 +570,6 @@ function stringer(mesh, a, b, offset, depth, bottom, top, color, material, secti
   mesh.quad(bl, br, brt, blt, color, material);
 }
 
-const RAILS = [
-  [80, 311, 1], [446, 570, 1], [797, 852, -1], [928, 1067, -1], [1224, 1412, 1],
-  [VIADUCT.start, VIADUCT.end, -1], [1550, 1741, 1], [1828, 1988, -1], [2030, 2192, 1], [2270, 2437, 1],
-  [2632, 2800, -1], [2898, 3046, -1],
-];
-
 const asphaltProfile = [
   [-ROAD_HALF_WIDTH, .323], [-3.15, .348], [-2.72, .323], [-1.43, .350], [0, .367],
   [1.41, .345], [2.72, .319], [3.25, .343], [ROAD_HALF_WIDTH, .320],
@@ -659,16 +653,11 @@ function galleryRoadJoints(mesh, sectionStart, sectionEnd) {
 
 // W-beam guardrail: a 312 mm two-wave beam, top at ~0.75 m, on C-posts every
 // 4 m with spacer blocks. The ends ramp down and flare into the ground.
-const BEAM_BACK = 4.84;
+const BEAM_BACK = RAIL_BACK;   // the layout (RAILS, railEnds) is shared with physics in course.js
 const W_PROFILE = Array.from({ length: 13 }, (_, i) => {
   const t = i / 12;
   return [.083 * (.5 - .5 * Math.cos(t * Math.PI * 4)), .312 * t];
 });
-
-function railEnds(s, lo, hi) {
-  const ramp = Math.min(smooth(lo, lo + 7, s), 1 - smooth(hi - 7, hi, s));
-  return { drop: -.78 * (1 - ramp), flare: .7 * (1 - ramp) * (1 - ramp) };
-}
 
 function guardrail(mesh, a, b, side, lo, hi) {
   const ends = [railEnds(a.s, lo, hi), railEnds(b.s, lo, hi)];
@@ -1026,7 +1015,7 @@ function gallery(renderer, drawables) {
     band(mesh, a, b, -5.05, -4.69, -5.05, -4.69, .017, '#555e5e', MAT.CONCRETE);
     band(mesh, a, b, -5.005, -4.96, -5.005, -4.96, .029, '#435353', MAT.METAL);
   }
-  for (let s = GALLERY.start + 4.45; s < GALLERY.end; s += 9) {
+  for (let s = GALLERY_COLUMNS.first; s < GALLERY.end; s += GALLERY_COLUMNS.spacing) {
     const p = sample(s);
     galleryColumn(mesh, p);
     galleryRoofBay(mesh, p);

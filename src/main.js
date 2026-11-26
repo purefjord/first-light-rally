@@ -719,12 +719,16 @@ function initialize() {
     } else if (phase === 'running') {
       const input = inputs();
       accumulator += dt;
+      // Barrier hits last one physics step: keep the frame's hardest for sound and rumble.
+      let impact = 0;
       while (phase === 'running' && accumulator >= STEP) {
         runStep(input);
+        impact = Math.max(impact, car.impact || 0);
         accumulator -= STEP;
       }
       if (phase === 'running') {
         displayed = interpolatePose(previous, car, accumulator / STEP);
+        displayed.impact = impact;
       }
       if (clock > .78) ui.countdown.hidden = true;
     } else if (phase === 'replay') {

@@ -1,6 +1,6 @@
 const clamp = (value, limit = 1) => Math.max(0, Math.min(limit, value));
 
-export function rumbleLevels(pose) {
+export function rumbleLevels(pose, crash = 0) {
   const pace = clamp((pose.speed - 2) / 20);
   let scrub = 0;
   let water = 0;
@@ -19,7 +19,7 @@ export function rumbleLevels(pose) {
   const chassisImpact = clamp((Math.abs(pose.verticalAcceleration || 0) - 1.5) / 16) * contacts * .25;
   const drivetrain = clamp((pose.rpm - 1050) / 6100) * clamp(pose.load || 0);
   return {
-    strongMagnitude: clamp(pace * (.24 * chassisImpact + .18 * bump + .18 * scrub) + .075 * drivetrain),
+    strongMagnitude: clamp(pace * (.24 * chassisImpact + .18 * bump + .18 * scrub) + .075 * drivetrain + crash),
     weakMagnitude: clamp(pace * (.34 * scrub + .16 * water + .10 * bump + .22 * (pose.absPulse || 0)) +
       .065 * drivetrain)
   };
@@ -31,6 +31,7 @@ export class ControllerRumble {
     this.elapsed = 0;
     this.cooldown = 0;
     this.playing = false;
+    this.crash = 0;
   }
 
   release() {
@@ -52,11 +53,13 @@ export class ControllerRumble {
       this.cooldown = 0;
     }
     if (!actuator) return;
+    // A barrier hit lasts one frame; hold it long enough for the 48 ms rumble cadence.
+    this.crash = Math.max(this.crash * Math.exp(-dt / .12), clamp((pose.impact || 0) / 6) * .9);
     this.elapsed += dt;
     this.cooldown = Math.max(0, this.cooldown - dt);
     if (this.elapsed < .048 || this.cooldown > 0) return;
     this.elapsed = 0;
-    const levels = rumbleLevels(pose);
+    const levels = rumbleLevels(pose, this.crash);
     if (Math.max(levels.strongMagnitude, levels.weakMagnitude) < .018) {
       this.release();
       return;
