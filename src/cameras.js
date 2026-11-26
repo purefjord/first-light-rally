@@ -1,4 +1,4 @@
-import { COURSE_LENGTH, GALLERY, ROAD_HALF_WIDTH, WET, roadPoint, sample } from './course.js';
+import { COURSE_LENGTH, GALLERY, ROAD_HALF_WIDTH, WET, roadPoint, sample, smooth } from './course.js';
 
 const mix = (a, b, t) => a.map((value, i) => value + (b[i] - value) * t);
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
