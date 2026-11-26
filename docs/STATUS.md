@@ -13,6 +13,11 @@ Owed by the user: M11 verdict; ear verdict on the engine pack; verdict on trees 
 Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b,m5c,m6a,m6b,m6c,m6d,m6f,m7a,m7b,m11}/` (m2 = before M3).
 
 ## Session log
+- **2026-11-26** — Published. Public repo https://github.com/purefjord/first-light-rally, live at
+  https://purefjord.github.io/first-light-rally/. `.github/workflows/pages.yml` builds `dist/`, runs
+  qa-production and deploys on every push to `main` (~3.5 min). Before the first push, all history
+  and both annotated tags were rewritten to the GitHub no-reply email (trees unchanged; pre-rewrite
+  bundle in `../_archive/2026-11/`), and `master` was renamed `main`. Live run on the B580: no errors.
 - **2026-11-24** — Took ownership of v1.5 (Codex build) from Downloads; git baseline `e1ef7b2`.
   M0 look-dev tooling, M1 HDR camera pipeline, M2 physical atmosphere + environment probe +
   volumetric clouds. User approved the plan ("go") and the M2 look; user has not yet driven it.
@@ -452,6 +457,9 @@ Perf: `uv run --with playwright python tools/shots.py <out> --skip-intro --stop 
   sample two types on one unit; unset samplers default to unit 0 (shadow map!) — always set them.
 
 ## Gotchas (ANGLE / D3D11, this machine)
+- `gh` is at `C:\Program Files\GitHub CLI\gh.exe` (not on PATH in older shells). Push with
+  `git -c credential.helper= -c 'credential.helper=!"/c/Program Files/GitHub CLI/gh.exe" auth git-credential' push`.
+  Every push to `main` deploys the public site, so only push green builds.
 - `smoothstep` with reversed edges returns 0 — invert explicitly.
 - Implicit-LOD `texture()` inside data-dependent loops returns 0 — use `textureLod`.
 - Specular AA must use the geometric normal, not detail-perturbed normals.

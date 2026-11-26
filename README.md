@@ -1,5 +1,7 @@
 # First Light Rally 2.0
 
+**Play in your browser: https://purefjord.github.io/first-light-rally/** (desktop, keyboard or gamepad).
+
 Single-car, 3 km time trial down Blackglass Pass in the Varden S4 Turbo. The
 stage runs offline in a desktop browser with WebGL 2 and Web Audio.
 The build is limited to 1,400,000 bytes (2.0 is about 701 KB). It ships code and
