@@ -274,6 +274,46 @@ Done when: the user no longer reads it as a toy; the fit test passes; the kit st
 cockpit views still work; gates green (times bit-identical, `node --test`, qa-production,
 `dist/` within budget, cold start not regressed, GPU within +0.3 ms). One commit per phase.
 
+### M12 — Crew in INSPECT CAR *(planned 2026-11-26)*
+User: "add the driver and co-driver in the inspect car mode". The crew exists (M10b/M10f: lofted
+torsos and legs, suits, HANS, harnesses, IK arms, helmets, the co-driver's pace-note book), but
+inspection has shown an empty car since v1.5:
+- `car.js` `drawables()`: `crew = geometry === high && !detail ? [...] : []`, so with inspection
+  `detail` set there are no helmets, arms, steering wheel, controls, trip meter or needles.
+- The inspection body is `parkedBody = exterior(mesh, [], true, false)`. `driver = false` reaches
+  `cabinSilhouettes()` → `cabin(mesh, false)`: seats, tub and dash only, with no torsos, legs,
+  harnesses, HANS or book. The cage is built at the `"inspection"` level (adds floor-plate bolts).
+- Cockpit inspection puts the camera at `model.eye(pose)`, inside the driver's helmet. It draws the
+  `inside` list, whose `interior` mesh (`cockpit()`, cage, dash kit) has no seats and no co-driver.
+
+Phases (visual only: physics untouched; the crew meshes already exist, so no new shader programs.
+The crewed inspection body builds lazily on first inspection, like the rest of `garage`, so cold
+start is unaffected):
+- **M12a seated crew, exterior and wheel views:** build `parkedBody` with the crew
+  (`exterior(..., true, true)`, keeping the `"inspection"` cage level). Draw the crew list in the
+  inspection branch, de-duplicated against `detail.cockpit` / `detail.coachwork`: if
+  `inspectionCockpit` already draws a steering wheel, controls or gauges, use one or the other,
+  not both. Parked pose: hands on the wheel at rest, co-driver reading. `heads()` sway sees zero
+  acceleration, so they sit still. Fit test with the inspection cage plus crew
+  (`node tools/test-kit.mjs --report`, ≥ 8 mm). Lookdev before/after: `lookdev.py OUT --kit`
+  plus the exterior 3/4, side-glass and windscreen close-ups.
+- **M12b cockpit view:** hide the driver's own helmet and head-mounted parts when the camera is
+  at the eye, as the driving cockpit view does, but keep the arms and gloves on the wheel. Add the
+  co-driver (seat, torso, legs, arms, book, helmet) to the `inside` list so turning right shows
+  them; check the near plane against the HANS/helmet edge at max yaw (±0.63) and zoom (1.05-2.8).
+- **M12c crew toggle:** a CREW button (and key) in the inspection bar, on by default, so the empty
+  seats, harness webbing and cage bolts can still be inspected. `qa-production`: inspection draw
+  expectations with and without crew; a `shots.py` inspection station for each.
+- **Optional M12d, only if wanted:** a "service park" pose, with the crew standing beside the
+  car, helmets on. This means new standing legs and posed arms (the seated lofts don't bend that
+  way): several sessions, and the uncanny risk is real. Helmets and balaclavas keep faces
+  procedural-free.
+
+Done when: the user sees a crewed car in all three inspection views and reads them as people
+(not "inflatable balloons" again); fit test passes; no doubled parts; gates green (times
+bit-identical, `node --test`, qa-production, `dist/` budget, cold start not regressed, inspection
+GPU frame within +0.3 ms). One commit per phase.
+
 ## Arbiters / definition of done
 
 | Guard | Tool | Rule |

@@ -13,6 +13,14 @@ Owed by the user: M11 verdict; ear verdict on the engine pack; verdict on trees 
 Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b,m5c,m6a,m6b,m6c,m6d,m6f,m7a,m7b,m11}/` (m2 = before M3).
 
 ## Session log
+- **2026-11-26 (later)** — Boot fix: a cold load showed nothing for ~6.8 s (CDP screencast: no
+  frames at all), because `initialize()` blocks the main thread (~3.6 s) and the first frame links
+  shaders (~2.8 s). `main.js` now yields once (rAF + setTimeout) so the static gate paints at
+  ~1.3 s with a PREPARING STAGE line (transform-animated, keeps moving while the boot blocks, but
+  stalls during the first-frame shader link because the GPU process is busy). START and INSPECT are
+  `disabled` in the HTML (`#game.booting`) and guarded in `start()` / `openInspection()` until the
+  first frame finishes (`boot.ready`). Ready time unchanged (~6.6 s). `load-time.py [URL]` now
+  also waits for the second frame and prints fcp. Planned **M12: crew in INSPECT CAR** (PLAN.md).
 - **2026-11-26** — Published. Public repo https://github.com/purefjord/first-light-rally, live at
   https://purefjord.github.io/first-light-rally/. `.github/workflows/pages.yml` builds `dist/`, runs
   qa-production and deploys on every push to `main` (~3.5 min). Before the first push, all history
