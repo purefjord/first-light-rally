@@ -45,6 +45,29 @@ export function carGrime(pose) {
   return 0.42 * (1 - Math.exp(-s / 700)) + 0.12 * s / 3000 + 0.14 * smooth(714, 814, s);
 }
 
+// Valley mist: a pool of radiation fog filling the basin the road descends through from ~2000 m
+// to ~2550 m. Its top sits at the camera's fogCeiling (100 m), swells gently, fades out over
+// ~20 m above, and thins out toward the basin's edge (an ellipse in xz; a sinking top read as a
+// wall), so it is a place you see from above, drive down into and leave, not a switch tied to the
+// stage distance. Mirrored in GLSL (mistGLSL) from these numbers.
+export const MIST = { center: [508, 604], axis: [.32, .947], radii: [330, 165], reach: 1.18,
+  fade: .55, falloff: .05, extinction: .0078 };
+function mistSpace(x, z) {
+  const dx = x - MIST.center[0], dz = z - MIST.center[1];
+  return [(dx * MIST.axis[0] + dz * MIST.axis[1]) / MIST.radii[0], (dx * MIST.axis[1] - dz * MIST.axis[0]) / MIST.radii[1]];
+}
+export function mistTop(x, z, base) {
+  return base + 5 * Math.sin(x * .021 + z * .013) + 3.5 * Math.sin(z * .034 - x * .011);
+}
+// Density (0..1) at a point, and metres below the mist top (negative above), for a camera.
+export function mistAt(camera, p) {
+  const base = camera.fogCeiling ?? FOG_CEILING;
+  if (base < -1000) return { density: 0, below: -1e4 };
+  const below = mistTop(p[0], p[2], base) - p[1];
+  const edge = 1 - smooth(MIST.fade, MIST.reach, Math.hypot(...mistSpace(p[0], p[2])));
+  return { density: Math.exp(-clamp(-below * MIST.falloff, 0, 11)) * edge, below };
+}
+
 export function vehicleLampLevel(pose, fog = 0) {
   if (!pose) return 0;
   const distance = pose.s ?? -1;
@@ -314,7 +337,48 @@ function createSunlightMap(gl) {
   return { tex, buffer, shader: program(gl, sunlightVertex, sunlightFragment, ['lightMvp', 'model']) };
 }
 
-const atmosphere = `
+const glslNumber = n => (Number.isInteger(n) ? n.toFixed(1) : String(n));
+const mistGLSL = `
+const vec2 MIST_CENTER = vec2(${MIST.center.map(glslNumber).join(', ')});
+const vec2 MIST_AXIS = vec2(${MIST.axis.map(glslNumber).join(', ')});
+const vec2 MIST_RADII = vec2(${MIST.radii.map(glslNumber).join(', ')});
+const float MIST_REACH = ${glslNumber(MIST.reach)};
+const float MIST_FADE = ${glslNumber(MIST.fade)};
+const float MIST_FALLOFF = ${glslNumber(MIST.falloff)};
+const float MIST_EXTINCTION = ${glslNumber(MIST.extinction)};
+vec2 mistSpace(vec2 xz) {
+  vec2 d = xz - MIST_CENTER;
+  return vec2(dot(d, MIST_AXIS), d.x * MIST_AXIS.y - d.y * MIST_AXIS.x) / MIST_RADII;
+}
+float mistTop(vec2 xz, float base) {
+  return base + 5.0 * sin(xz.x * 0.021 + xz.y * 0.013) + 3.5 * sin(xz.y * 0.034 - xz.x * 0.011);
+}
+float mistDensity(vec3 p, float base) {
+  return exp2(-1.442695 * clamp((p.y - mistTop(p.xz, base)) * MIST_FALLOFF, 0.0, 11.0))
+    * (1.0 - smoothstep(MIST_FADE, MIST_REACH, length(mistSpace(p.xz))));
+}
+// Optical depth of the mist between a and b. The stretch of the segment over the basin is found
+// analytically (ray against the ellipse), and the density is sampled at four points inside it, so
+// a long ray over the valley cannot step past the pool.
+float mistDepth(vec3 a, vec3 b, float base) {
+  vec2 qa = mistSpace(a.xz), dq = mistSpace(b.xz) - qa;
+  float A = dot(dq, dq), B = dot(qa, dq), C = dot(qa, qa) - MIST_REACH * MIST_REACH;
+  float t0 = 0.0, t1 = 1.0;
+  if (A > 1e-8) {
+    float disc = B * B - A * C;
+    if (disc <= 0.0) return 0.0;
+    float root = sqrt(disc);
+    t0 = max(0.0, (-B - root) / A);
+    t1 = min(1.0, (-B + root) / A);
+  } else if (C > 0.0) return 0.0;
+  if (t1 <= t0) return 0.0;
+  float sum = 0.0;
+  for (int i = 0; i < 4; i++) sum += mistDensity(mix(a, b, mix(t0, t1, (float(i) + 0.5) * 0.25)), base);
+  return length(b - a) * (t1 - t0) * sum * 0.25 * MIST_EXTINCTION;
+}
+`;
+
+const atmosphere = `${mistGLSL}
 #ifdef PHYSICAL_SKY
 ${atmosphereGLSL}
 // Scene units: "illumination" terms are irradiance / pi, so a white
@@ -348,16 +412,9 @@ vec3 aerialPerspective(vec3 radiance, vec3 world, vec3 view, float distanceToEye
   vec3 clear;
   vec3 inscatter = clearAir(eyePoint, -view, distanceToEye, sun, clear);
   radiance = radiance * clear + inscatter;
-  if (fog.x > 0.015) {
-    // The mist density falls exponentially above the valley ceiling. Integrate
-    // the density along the eye ray instead of placing fog on the endpoint.
-    float endpointHeight = clamp((world.y - fog.y) * 0.034, 0.0, 11.0);
-    float heightDelta = endpointHeight - eyeAir.x;
-    float endpointDensity = exp2(-1.442695 * endpointHeight);
-    float averageDensity = abs(heightDelta) > .022 ? (eyeAir.y - endpointDensity) / heightDelta
-      : (eyeAir.y + endpointDensity) * .5;
-    float opticalDepth = distanceToEye * fog.x * (0.0086 * max(0.0, averageDensity) + 0.00035);
-    radiance = mix(mistLight(-view, sun), radiance, exp2(-1.442695 * opticalDepth));
+  if (fog.y > -1000.0) {
+    // The valley mist pool (fog.y = its base top), integrated along the eye ray.
+    radiance = mix(mistLight(-view, sun), radiance, exp2(-1.442695 * mistDepth(world, eyePoint, fog.y)));
   }
   return radiance;
 }
@@ -387,16 +444,7 @@ vec3 directSunlight() {
 }
 vec3 aerialPerspective(vec3 radiance, vec3 world, vec3 view, float distanceToEye, vec2 fog, vec2 eyeAir) {
   float opticalDepth = distanceToEye * 0.00024;
-  if (fog.x > 0.015) {
-    // The mist density falls exponentially above the valley ceiling. Integrate
-    // the density along the eye ray instead of placing fog on the endpoint.
-    float endpointHeight = clamp((world.y - fog.y) * 0.034, 0.0, 11.0);
-    float heightDelta = endpointHeight - eyeAir.x;
-    float endpointDensity = exp2(-1.442695 * endpointHeight);
-    float averageDensity = abs(heightDelta) > .022 ? (eyeAir.y - endpointDensity) / heightDelta
-      : (eyeAir.y + endpointDensity) * .5;
-    opticalDepth += distanceToEye * fog.x * (0.0086 * max(0.0, averageDensity) + 0.00035);
-  }
+  if (fog.y > -1000.0) opticalDepth += mistDepth(world, world + view * distanceToEye, fog.y);
   float transmission = exp2(-1.442695 * opticalDepth);
   return mix(airColor(-view, sun, fog.x), radiance, transmission);
 }
@@ -1071,8 +1119,10 @@ void main() {
   float visibility = receiver > 0.03 ? sunVisibility(receiver) : 1.0;
   float terrainSun = mix(mountainShade, 1.0, smoothstep(36.0, 175.0, distanceToEye));
   float sunlit = min(gallery, mix(0.038, 1.0, visibility) * terrainSun);
-  float warmLight = (1.0 - fog.x * 0.84) * sunlit;
-  vec3 ambient = openSkyLight(n, sun, fog.x);
+  // Sun and sky are veiled by the mist where the surface is, not where the camera is.
+  float localMist = fog.y > -1000.0 ? mistDensity(world, fog.y) : 0.0;
+  float warmLight = (1.0 - localMist * 0.84) * sunlit;
+  vec3 ambient = openSkyLight(n, sun, localMist);
   float cabinSky = 1.0;
   if (vehicle > 0.5 && mat != 12 && mat != 6 && mat != 7) {
     // Inside the cabin the sky is seen only through the glass: ambient falls towards the floor
@@ -1513,8 +1563,9 @@ void main() {
   base = ground.albedo;
 #endif
   float direct = max(dot(n, sun), 0.0) * (tint.a > 50.0 ? 1.0 : tint.a);
-  vec3 beam = directSunlight() * direct * (1.0 - fog.x * 0.84);
-  vec3 radiance = base * (openSkyLight(n, sun, fog.x) + beam);
+  float localMist = fog.y > -1000.0 ? mistDensity(world, fog.y) : 0.0;
+  vec3 beam = directSunlight() * direct * (1.0 - localMist * 0.84);
+  vec3 radiance = base * (openSkyLight(n, sun, localMist) + beam);
   pixel = present(aerialPerspective(radiance, world, view, distanceToEye, fog, eyeAir), 1.0);
 }
 `;
@@ -1535,7 +1586,8 @@ uniform vec3 right;
 uniform vec3 up;
 uniform vec3 sun;
 uniform vec2 field;
-uniform float fog;
+uniform float fog;        // mist density at the eye
+uniform float mistBelow;  // metres the eye is below the mist top (negative above it)
 uniform mat4 unjittered;
 uniform mat4 previousSky;
 uniform sampler2D cloudMap;
@@ -1570,14 +1622,18 @@ void main() {
     float limb = 1.0 - 0.62 * (1.0 - sqrt(max(0.0, 1.0 - x * x)));
     float edge = 1.0 - smoothstep(0.86, 1.08, angle / SUN_RADIUS);
     vec3 disc = min(directSunlight() * PI / (PI * SUN_RADIUS * SUN_RADIUS), vec3(3500.0));
-    color += disc * limb * edge * (1.0 - 0.97 * fog) * clearSky;
+    color += disc * limb * edge * clearSky;
   }
 #else
   float halo = pow(sunAngle, 580.0) * 0.52 + pow(sunAngle, 89.0) * 0.12;
   float disc = smoothstep(0.99982, 0.99996, sunAngle);
-  color += vec3(1.78, 0.99, 0.52) * (halo + disc * 6.2) * (1.0 - 0.93 * fog);
+  color += vec3(1.78, 0.99, 0.52) * (halo + disc * 6.2);
 #endif
-  color = mix(color, haze, fog * (0.72 + 0.19 * (1.0 - max(0.0, ray.y))));
+  // The mist overhead: the column above the eye seen along this ray, capped at the basin's span.
+  // (fog is the density at the eye, edge fade included.)
+  float column = mistBelow > 0.0 ? mistBelow + 1.0 / MIST_FALLOFF : 1.0 / MIST_FALLOFF;
+  float skyMist = 1.0 - exp2(-1.442695 * MIST_EXTINCTION * fog * min(420.0, column / max(ray.y, 0.002)));
+  color = mix(color, haze, skyMist);
 #ifdef HDR_OUTPUT
   pixel = present(color, 1.0);
 #else
@@ -1711,7 +1767,7 @@ export class Renderer {
     this.terrainSupported = options.terrain !== false && Boolean(this.atmosphere) &&
       Boolean(gl.getExtension('OES_texture_float_linear'));
     this.skyShader = program(gl, skyVertex, plain(skyFragment),
-      ['forward', 'right', 'up', 'sun', 'field', 'fog', 'unjittered', 'previousSky', 'cloudMap', 'cloudControl',
+      ['forward', 'right', 'up', 'sun', 'field', 'fog', 'mistBelow', 'unjittered', 'previousSky', 'cloudMap', 'cloudControl',
         ...atmosphereUniforms]);
     const clouds = this.atmosphere ? new Clouds(gl, program) : null;
     this.clouds = clouds?.available ? clouds : null;
@@ -2136,6 +2192,7 @@ export class Renderer {
     gl.uniform3fv(sky.sun, sun);
     gl.uniform2f(sky.field, tanHalf * aspect, tanHalf);
     gl.uniform1f(sky.fog, fog);
+    gl.uniform1f(sky.mistBelow, mistAt(camera, center).below);
     gl.uniformMatrix4fv(sky.unjittered, false, IDENTITY);
     gl.uniformMatrix4fv(sky.previousSky, false, IDENTITY);
     gl.uniform1i(sky.cloudMap, 5);
@@ -2174,7 +2231,8 @@ export class Renderer {
     }
     const previousVP = before && before.width === width && before.height === height ? before.vp : vp;
     const sun = unit(camera.sun ?? this.sun ?? SUN);
-    const fog = clamp(camera.fog ?? 0, 0, 1);
+    // Mist density where the camera is (beams, lamps, reflections); surfaces use their own.
+    const fog = clamp(camera.fog ?? mistAt(camera, eye).density, 0, 1);
 
     this.atmosphere?.update(eye[1]);
     gl.depthFunc(gl.LESS);
@@ -2414,6 +2472,7 @@ export class Renderer {
     gl.uniform3fv(sky.sun, sun);
     gl.uniform2f(sky.field, tanWide, tanHalf);
     gl.uniform1f(sky.fog, fog);
+    gl.uniform1f(sky.mistBelow, mistAt(camera, eye).below);
     this.atmosphere?.apply(sky, eye[1]);
     // Directions at infinity: the sky moves with camera rotation only.
     const rotationOnly = m => { const r = m.slice(); r[12] = r[13] = r[14] = 0; return r; };

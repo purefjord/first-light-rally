@@ -929,7 +929,6 @@ function initialize() {
     shot = { ...shot, ...(eye ? { eye } : {}), ...(target ? { target } : {}), ...(from ? { eye: local(from) } : {}),
       ...(aim ? { target: local(aim) } : {}), ...(fov ? { fov } : {}) };
     if (photoShot.dof) shot.focus = Math.hypot(shot.eye[0] - pose.x, shot.eye[1] - pose.y - .18, shot.eye[2] - pose.z);
-    shot.fog = smoothStep(1770, 2130, pose.s) * (1 - smoothStep(2380, 2550, pose.s));
     shot.fogCeiling = 100;
     shot.waterPlane = shot.cockpit ? undefined : wetMirrorPlane(pose);
     return shot;

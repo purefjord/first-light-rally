@@ -13,6 +13,19 @@ Owed by the user: M11 verdict; ear verdict on the engine pack; verdict on trees 
 Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b,m5c,m6a,m6b,m6c,m6d,m6f,m7a,m7b,m11}/` (m2 = before M3).
 
 ## Session log
+- **2026-11-26 (mist)** — User: "the mist feels stupid". It was a switch: one global `scene.fog`
+  scalar ramped by the car's stage distance (1770-2550), so the whole world (distant sunlit peaks
+  included) greyed at once and cleared at once, surfaces everywhere lost their sun, and the sky
+  mixed only 72-91 % haze (sharp clouds through dense fog). Now `MIST` in renderer.js is a
+  place: a pool of valley fog in an ellipse over the basin (centre 508/604, radii 330/165 along
+  the valley), top at the camera's `fogCeiling` (100 m) with gentle sine swells, a 20 m fade
+  above (falloff .05), extinction .0078/m, thinning to nothing toward the ellipse edge. (A top
+  that sank at the edge read as a glowing curtain from above.) `mistDepth()` intersects each eye
+  ray with the ellipse analytically and samples density 4x inside it (no noise calls). Surfaces
+  veil sun and sky by their own local density; the sky by the mist column above the eye
+  (`mistBelow` uniform); camera-driven effects (beams, lamps, probe) by `mistAt(camera, eye)`.
+  Cold start unchanged (6.54 s vs 6.53 s mean of 3), GPU median 4.63 to 4.80 ms (scale 1, run
+  to 2600 m). Headlights still switch on by stage distance (`vehicleLampLevel`).
 - **2026-11-26 (barriers)** — User: collisions with the walls and roadside barriers didn't work.
   Physics had no barriers at all, only the soft snow-verge spring past width + 0.7 m, so the car
   ploughed through guardrails. The layout is now gameplay data in `course.js` (`RAILS`,

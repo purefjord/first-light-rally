@@ -1,4 +1,4 @@
-import { COURSE_LENGTH, GALLERY, ROAD_HALF_WIDTH, WET, roadPoint, sample, smooth } from './course.js';
+import { COURSE_LENGTH, GALLERY, ROAD_HALF_WIDTH, WET, roadPoint, sample } from './course.js';
 
 const mix = (a, b, t) => a.map((value, i) => value + (b[i] - value) * t);
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
@@ -118,8 +118,7 @@ export class Cameras {
     if (shot.trackside && phase === 'replay') {
       scene.focus = Math.hypot(scene.eye[0] - pose.x, scene.eye[1] - pose.y - .18, scene.eye[2] - pose.z);
     }
-    scene.fog = smooth(1770, 2130, pose.s) * (1 - smooth(2380, 2550, pose.s));
-    scene.fogCeiling = 100;
+    scene.fogCeiling = 100;   // the valley mist pool's top (renderer.js MIST); density is spatial
     scene.waterPlane = scene.cockpit ? undefined : wetMirrorPlane(pose);
     return scene;
   }
