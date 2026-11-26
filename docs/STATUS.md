@@ -49,7 +49,11 @@ Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b
   limiter (TP -0.8 dBTP). Pops are now 0.8-1.6x a firing pulse (was 2.2-4.6x), 1.15x the
   blowdown length (was 1.9x, the boom), chance .22 (was .34), tail 0.4 s (was 0.75), armed only
   above 4200 rpm and stored pressure .5. Segment TP now -4.55 dBTP. Loudness-matched A/B
-  (-18 LUFS) sent to the user. **Owed: their ear verdict on the lift-off.**
+  (-18 LUFS) sent to the user. **User verdict: B is better ("reduces that annoying sound").**
+  Follow-up from the user: sound sources should be where they are. Diagnosis: only the trackside
+  replay cameras use geometric `location()` pans; chase and cockpit use fixed pans (tyres
+  +/-.53 and +/-.62, tail 0/.12, bay .015/-.16) that ignore yaw, and every transient (impact,
+  shift, lift) plays from the bay panner. StereoPanner only: no front/back cue.
 - **2026-11-26 (gaps)** — User asked for a check of panel and window gaps. Door/bonnet shut lines,
   the wiper cowl band and the rear-glass seal are intended. Real defects, fixed in `glazing()`:
   the A and C pillar tubes ended on the `onBelt` glass line 2-3 cm above the deck with open ends
