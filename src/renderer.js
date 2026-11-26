@@ -37,11 +37,12 @@ const MESH_UNIFORMS = ['mvp', 'model', 'unjittered', 'previous', 'eye', 'sun', '
   ...atmosphereUniforms];
 const DISTANT_UNIFORMS = ['mvp', 'model', 'unjittered', 'previous', 'eye', 'sun', 'fog', 'eyeAir', ...atmosphereUniforms];
 
-// Winter grime on the car: it starts the stage already sprayed from the road
-// section, builds with distance, and the meltwater crossing adds a wet coat.
+// Winter grime on the car: clean at the start line (gate, inspection), the first spray coats
+// it quickly, it keeps building with distance, and the meltwater crossing adds a wet coat.
+// Ends the stage where it always did (~0.68).
 export function carGrime(pose) {
   const s = clamp(pose.s ?? 0, 0, 3000);
-  return 0.3 + 0.24 * s / 3000 + 0.14 * smooth(714, 814, s);
+  return 0.42 * (1 - Math.exp(-s / 700)) + 0.12 * s / 3000 + 0.14 * smooth(714, 814, s);
 }
 
 export function vehicleLampLevel(pose, fog = 0) {
@@ -950,7 +951,8 @@ float carGrimeMask(out vec3 albedo) {
     // (rotating) part itself, heaviest in the barrel and towards the hub face.
     float r = length(local.yz);
     float dust = 0.38 + 0.4 * smoothstep(0.133, 0.2, r) + 0.3 * (1.0 - smoothstep(0.07, 0.112, local.x));
-    float cover = clamp((dust * mix(0.75, 1.1, amount) + (n - 0.5) * 0.6) * 0.9, 0.0, 0.9);
+    float cover = clamp((dust * mix(0.75, 1.1, amount) + (n - 0.5) * 0.6) * 0.9, 0.0, 0.9)
+      * smoothstep(0.0, 0.2, amount);   // fresh wheels at the start line
     albedo = mix(vec3(0.05, 0.042, 0.035), vec3(0.17, 0.16, 0.15), smoothstep(0.6, 0.85, n));
     return cover;
   }
@@ -978,7 +980,9 @@ float carGrimeMask(out vec3 albedo) {
   float thick = smoothstep(0.55, 0.95, mask * amount * 1.3 + (streak - 0.5) * 0.4);
   albedo = mix(vec3(0.33, 0.315, 0.29), vec3(0.15, 0.135, 0.115), thick);
   // Thin film dulls the paint; only thick slush hides it.
-  return cover * mix(0.5, 0.9, thick) * (attached ? (mat == 18 ? 0.35 : 0.7) : 1.0);
+  // (The noise terms alone pass the threshold, so fade out to a clean car at amount 0.)
+  return cover * mix(0.5, 0.9, thick) * (attached ? (mat == 18 ? 0.35 : 0.7) : 1.0)
+    * smoothstep(0.0, 0.12, amount);
 }
 
 vec3 terrainSurface(vec3 n, out float textureTone, out float exposedRock) {
