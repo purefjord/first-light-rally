@@ -260,7 +260,7 @@ export class VehicleAcoustics {
           if (rpm > 3900 && storedPressure > .48) {
             events.push({ kind: 'crack', amount: storedPressure * tailLevel * .20, pitch: tailDoppler, antilag: true });
           }
-          if (rpm > 3600 && storedPressure > .4) this.antilag = clamp(storedPressure * 1.2);
+          if (rpm > 4200 && storedPressure > .5) this.antilag = clamp((storedPressure - .25) * 1.3);
         }
       }
       let bump = 0;
@@ -311,7 +311,7 @@ export class VehicleAcoustics {
         this.lastPad = time;
       }
     }
-    this.antilag *= Math.exp(-frame / (throttle > .35 || !continuous ? .06 : .75));
+    this.antilag *= Math.exp(-frame / (throttle > .35 || !continuous ? .06 : .4));
     if (loadSide || !continuous) this.loadSide = loadSide;
     this.previous = { x: car.x, z: car.z, ear, gear, brake, shift: car.shift, tires };
 

@@ -196,11 +196,14 @@ function engineProcessor() {
             let amount = charge * BREATHING[event.cylinder] * (1 + variation * this.gauss());
             let rough = flowNoise;
             let length = blowdown * (1 + .04 * this.gauss());
-            const popChance = antilag * .34 + overrun * .012 * clamp((this.rpm - 2600) / 2500);
+            // Afterfire: a short, sharp crack, no louder than a firing pulse under power. (At 2-5x a
+            // full charge and 1.9x the blowdown length these were boomy sub-bass thumps that hit the
+            // limiter on every lift.)
+            const popChance = antilag * .22 + overrun * .012 * clamp((this.rpm - 2600) / 2500);
             if (this.random() < popChance) {
-              const strength = antilag > .05 ? 2.2 + 2.4 * this.random() : 1.2 + 1.4 * this.random();
+              const strength = antilag > .05 ? 1.1 + .9 * this.random() : .9 + .7 * this.random();
               amount = strength * (.35 + .65 * Math.max(antilag, .4));
-              rough = 1.1; length *= 1.9;
+              rough = 1.1; length *= 1.15;
             }
             this.pulses[event.cylinder].fire(length, Math.max(0, amount), rough);
           } else if (event.kind === 1) {

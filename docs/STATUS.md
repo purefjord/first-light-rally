@@ -13,6 +13,17 @@ Owed by the user: M11 verdict; ear verdict on the engine pack; verdict on trees 
 Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b,m5c,m6a,m6b,m6c,m6d,m6f,m7a,m7b,m11}/` (m2 = before M3).
 
 ## Session log
+- **2026-11-26 (clean start, lift-off)** — User: "the car should look clean at the start" and
+  "the sound when you lift off is horrible". **Grime:** `carGrime(s)` started at 0.3 ("already
+  sprayed"); now 0 at the line, 0.42(1-e^(-s/700)) + 0.12 s/3000 + meltwater 0.14, the same
+  ~0.67 at the finish. The shader's speckle noise and the wheels' brake dust passed the
+  threshold on their own, so both now fade to zero with the amount (smoothstep). **Lift-off:**
+  the audio lab (`audio-trace --flat`, 5-17 s) showed the anti-lag afterfire in the worklet as
+  sub-bass thumps (+10-14 dB below 120 Hz) with peaks 5 dB over full throttle, into the
+  limiter (TP -0.8 dBTP). Pops are now 0.8-1.6x a firing pulse (was 2.2-4.6x), 1.15x the
+  blowdown length (was 1.9x, the boom), chance .22 (was .34), tail 0.4 s (was 0.75), armed only
+  above 4200 rpm and stored pressure .5. Segment TP now -4.55 dBTP. Loudness-matched A/B
+  (-18 LUFS) sent to the user. **Owed: their ear verdict on the lift-off.**
 - **2026-11-26 (gaps)** — User asked for a check of panel and window gaps. Door/bonnet shut lines,
   the wiper cowl band and the rear-glass seal are intended. Real defects, fixed in `glazing()`:
   the A and C pillar tubes ended on the `onBelt` glass line 2-3 cm above the deck with open ends
