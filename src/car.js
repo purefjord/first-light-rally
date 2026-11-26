@@ -372,23 +372,34 @@ function glazing(mesh, glass, detailed) {
       const [x, y] = glassBase(z);
       return [p(x - .002, y + .006, z), p(x + .006, y - .006, z)];
     }), "#151719", MAT.RUBBER, side < 0);
-    tube(mesh, q(pillars.a[0]), q(pillars.a[1]), 0.019, paint, MAT.PAINT, 10);
-    tube(mesh, q(pillars.b[0]), q(pillars.b[1]), 0.018, trim, MAT.LEATHER, 8);
+    // The pillar data ends on the glass line, a few cm above the deck (onBelt gaps). The tubes run
+    // on along the same line until they sink ~1.5 cm into the body, so no open end floats there.
+    const sunk = ([low, high], d) => add(low, scale(unit(sub(low, high)), d));
+    tube(mesh, q(sunk(pillars.a, .075)), q(pillars.a[1]), 0.019, paint, MAT.PAINT, 10);
+    // (B stops where the applique below starts easing back to the glass, which hides its end.)
+    tube(mesh, q(sunk(pillars.b, .032)), q(lerp3(pillars.b[0], pillars.b[1], .8)), 0.018, trim, MAT.LEATHER, 8);
     // Satin-black B-pillar applique over the glass joint, and the painted C-pillar sail.
     {
       const [b0, b1] = pillars.b.map(q);
       const n = unit(cross(sub(b1, b0), [0, 0, 1]));
-      const out = scale(n, Math.sign(n[0]) === side ? .006 : -.006);
-      const strip = [-.034, -.012, .012, .034];
-      smoothGrid(mesh, [0, .5, 1].map(t => strip.map(dz => add(add(lerp3(b0, b1, t), [0, 0, dz]),
-        scale(out, 1 - Math.abs(dz) * 8)))), "#16181a", MAT.PAINT, side > 0);
+      // Satin trim (not clear-coat: gloss mirrors the sky at grazing angles). Wide enough to cover
+      // both panes' seal bands (door glass ahead, quarter light behind) and the pillar tube, so it
+      // reads as one black pillar rather than two frames with a slot between. Crowned across, and
+      // easing back to the glass line at the top so it tucks under the roof edge.
+      const out = scale(n, Math.sign(n[0]) === side ? .023 : -.023);
+      const strip = [-.052, -.03, -.01, .01, .03, .052];
+      const foot = sunk([b0, b1], .032);
+      const rows = [0, .3, .6, .82, .92, .965];
+      smoothGrid(mesh, rows.map(t => strip.map(dz => add(add(lerp3(foot, b1, t), [0, 0, dz]),
+        scale(out, (1 - (dz / .052) ** 2 * .55) * (t > .82 ? 1 - (t - .82) / .145 * .7 : 1))))),
+      "#121315", MAT.LEATHER, side > 0);
       const [s0, s1, s2] = sideGlass.sail.map(q);
       const sn = unit(cross(sub(s1, s0), sub(s2, s0)));
       const lift = scale(sn, Math.sign(sn[0]) === side ? .004 : -.004);
       smoothGrid(mesh, [0, .25, .5, .75, 1].map(t => [0, .5, 1].map(u =>
         add(lerp3(lerp3(s0, s2, u), s1, t * .985), lift))), paint, MAT.PAINT, side > 0);
     }
-    tube(mesh, q(pillars.c[0]), q(pillars.c[1]), 0.021, paint, MAT.PAINT, 10);
+    tube(mesh, q(sunk(pillars.c, .06)), q(pillars.c[1]), 0.021, paint, MAT.PAINT, 10);
     tube(mesh, p(0.578, 0.794, 0.185), p(0.569, 0.763, -0.653), 0.008, "#4e302a", MAT.RUBBER, 8);
   }
   wipers(mesh, detailed ? "high" : "low");

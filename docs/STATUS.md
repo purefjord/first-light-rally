@@ -13,6 +13,15 @@ Owed by the user: M11 verdict; ear verdict on the engine pack; verdict on trees 
 Plan: `docs/PLAN.md`. Frames: `docs/shots/{v1.5,m1,m2,m3,m3b,m4a,m4b,m4c,m5a,m5b,m5c,m6a,m6b,m6c,m6d,m6f,m7a,m7b,m11}/` (m2 = before M3).
 
 ## Session log
+- **2026-11-26 (gaps)** — User asked for a check of panel and window gaps. Door/bonnet shut lines,
+  the wiper cowl band and the rear-glass seal are intended. Real defects, fixed in `glazing()`:
+  the A and C pillar tubes ended on the `onBelt` glass line 2-3 cm above the deck with open ends
+  showing (`sunk()` now runs each tube on along its own line ~1.5 cm into the body; the shared
+  `pillars` data is unchanged because the cockpit A-pillar trim uses it). The B-pillar read as two
+  mirrored strips with a slot: the old applique was clear-coat PAINT (mirrors the sky at grazing
+  angles) and too narrow to cover both panes' seal bands. Now a 10.4 cm satin (LEATHER) panel,
+  23 mm proud, crowned across and easing back under the roof seal; the B tube ends under it.
+  Look-dev joint views: `lookdev.py --view` with `from`/`aim` near the pillar bases (see log).
 - **2026-11-26 (inspection)** — User: "the belts look like they're floating" in INSPECT CAR. They
   were the intercom leads: `footwells()` runs for the empty inspection cabin too, and the leads
   went to fixed helmet points (y .52) with no helmets there. Empty car (`cabin(mesh, false)`): the
