@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="./style.css">
 </head>
 <body>
-  <main id="game" aria-label="First Light Rally">
+  <main id="game" class="booting" aria-label="First Light Rally">
     <canvas id="world" aria-label="Blackglass Pass racing view"></canvas>
     <div id="vignette" aria-hidden="true"></div>
     <section id="gate" class="gate">
@@ -28,9 +28,10 @@
           <div><strong>208 M</strong><span>VERTICAL DROP</span></div>
         </div>
         <div class="gate-actions">
-          <button id="start" class="primary" type="button">START STAGE <kbd aria-hidden="true">↵</kbd></button>
-          <button id="inspect-car" class="secondary" type="button" aria-keyshortcuts="I">INSPECT CAR</button>
+          <button id="start" class="primary" type="button" disabled>START STAGE <kbd aria-hidden="true">↵</kbd></button>
+          <button id="inspect-car" class="secondary" type="button" aria-keyshortcuts="I" disabled>INSPECT CAR</button>
           <div id="gate-best" class="gate-best"></div>
+          <div id="boot-status" class="boot-status" role="status">PREPARING STAGE<span class="boot-bar" aria-hidden="true"></span></div>
         </div>
         <div class="gate-controls" aria-label="Controls">
           <div><kbd>W</kbd><kbd>↑</kbd><span>Throttle</span></div>

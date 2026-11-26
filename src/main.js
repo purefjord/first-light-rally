@@ -77,6 +77,9 @@ function initialize() {
   let previous = copyPose(car);
   let displayed = previous;
   let replayPose = null;
+  // False until the first frame has rendered (shader links happen there): the gate's START and
+  // INSPECT stay disabled and every way into a run or inspection is ignored.
+  let ready = false;
   // Rotor temperature for the glow, render-side only (0 cold .. 1 bright orange):
   // heated by braking power per unit mass, cooled faster the hotter it runs.
   let brakeHeat = 0;
@@ -208,6 +211,7 @@ function initialize() {
   }
 
   function start() {
+    if (!ready) return;
     unmuteGesture();
     resetCar(car, -5);
     cameras.reset();
@@ -262,6 +266,7 @@ function initialize() {
   }
 
   function openInspection() {
+    if (!ready) return;
     resetCar(car, -5);
     previous = copyPose(car);
     displayed = previous;
@@ -798,7 +803,16 @@ function initialize() {
       trackside: Boolean(scene.trackside), cockpit: Boolean(scene.cockpit)
     });
     if (capture) copyCaptureFrame(now);
+    if (!ready) markReady();
     requestAnimationFrame(paint);
+  }
+
+  function markReady() {
+    ready = true;
+    boot.ready = clockNow();
+    byId('start').disabled = false;
+    byId('inspect-car').disabled = false;
+    byId('game').classList.remove('booting');
   }
 
   function startCapture() {
@@ -983,11 +997,19 @@ function initialize() {
   requestAnimationFrame(paint);
 }
 
-try {
-  initialize();
-} catch (error) {
-  console.error(error);
-  byId('gate').hidden = true;
-  byId('fatal').hidden = false;
-  byId('fatal-message').textContent = error.message + ' Try a desktop browser with hardware acceleration enabled.';
+function boot() {
+  try {
+    initialize();
+  } catch (error) {
+    console.error(error);
+    byId('gate').hidden = true;
+    byId('fatal').hidden = false;
+    byId('fatal-message').textContent = error.message + ' Try a desktop browser with hardware acceleration enabled.';
+  }
 }
+
+// initialize() blocks the main thread for seconds (terrain bake, shader compiles). Yield once so the
+// browser first paints the static gate with its loading line; otherwise the tab stays blank.
+// The qa-production sandbox has no timers and boots inline.
+if (typeof setTimeout === 'function') requestAnimationFrame(() => setTimeout(boot));
+else boot();

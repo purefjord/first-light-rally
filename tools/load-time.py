@@ -1,8 +1,10 @@
 # Cold start time: fresh browser profile per run (no shader cache), prints the
 # boot timeline from the QA API. Server must be running (node tools/serve.mjs).
-import json, time, tempfile
+# Optional argument: the URL (default local server; another port or the live site also work).
+# fcp = first contentful paint (ms): when the player first sees the gate.
+import json, sys, time, tempfile
 from playwright.sync_api import sync_playwright
-url = "http://127.0.0.1:4173/first-light-rally/?qa"
+url = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:4173/first-light-rally/?qa"
 with sync_playwright() as p:
     for run in range(3):
         d = tempfile.mkdtemp()
@@ -15,6 +17,8 @@ with sync_playwright() as p:
         page.goto(url)
         page.wait_for_function("window.__firstLight?.snapshot().phase === 'gate'", timeout=60000)
         t1 = time.time()
+        page.wait_for_function("window.__firstLight.terrain().boot.secondFrame", timeout=60000)
         info = page.evaluate("window.__firstLight.terrain().boot")
-        print(json.dumps({"cold_ready_s": round(t1 - t0, 2), "terrain": {k: round(v) for k, v in info.items()}, "errors": errors}))
+        fcp = page.evaluate("performance.getEntriesByName('first-contentful-paint')[0]?.startTime ?? null")
+        print(json.dumps({"cold_ready_s": round(t1 - t0, 2), "fcp": fcp and round(fcp), "terrain": {k: round(v) for k, v in info.items()}, "errors": errors}))
         ctx.close()

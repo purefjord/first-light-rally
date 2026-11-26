@@ -279,6 +279,9 @@ assert.equal(settings.snapshot().phase, 'gate');
 const app = open();
 const phase = () => app.snapshot().phase;
 assert.equal(phase(), 'gate');
+app.click('start');
+app.click('inspect-car');
+assert.equal(phase(), 'gate', 'START and INSPECT stay inert until the first frame has rendered');
 app.frame();
 const gateGeometry = { ...app.geometry };
 if (expectsGeneratedCar) {
@@ -480,6 +483,7 @@ function cadenceProbe(name, intervals, adaptive = false) {
     set(client, 'quality', { value: 'adaptive' });
     client.click('settings-done');
   }
+  client.frame(); // START is enabled by the first rendered frame
   client.click('start');
   let frame = 0;
   while (client.snapshot().phase !== 'running' && frame < 900) {
